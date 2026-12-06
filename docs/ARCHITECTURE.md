@@ -1,6 +1,6 @@
 # LocalClip Factory - architecture review and plan
 
-Status: Milestone 1 implemented and tested on Linux (ffmpeg pipeline, DB, resume, relocation).
+Status: Milestones 1-2 implemented (M2: whisper.cpp subprocess, model manager; tested against a mock model host and a fake whisper-cli; real whisper-cli/HF not yet exercised on Windows). Milestone 1 implemented and tested on Linux (ffmpeg pipeline, DB, resume, relocation).
 Not yet tested on Windows 11 or against live YouTube: see "Unverified" below.
 Figures marked ~ are estimates from general knowledge of these tools, not measurements on a Ryzen 5 3500U.
 
@@ -78,3 +78,13 @@ llama.cpp) live in `tools/`. Licences: FFmpeg essentials build (GPL), yt-dlp (Un
 - `tools install` (FFmpeg/yt-dlp download and checksum matching).
 - Live YouTube download and error classification (private/age-restricted/deleted messages).
 - Behaviour on paths with spaces on Windows (tested on Linux with a space in the path).
+
+## Milestone 2 notes
+
+- whisper.cpp binaries: GitHub releases tagged `v*` currently carry no assets; Windows builds are attached to the
+  `bNNNN` tags. `whisper.release_tag` pins one (default `b5907`); the zip is verified against GitHub's SHA-256 digest.
+  The x64 build ships several `ggml-cpu-*.dll` variants and picks the best for the CPU at runtime.
+- Model integrity: SHA-256 from Hugging Face's `X-Linked-Etag` header; resolved commit recorded in `models/manifest.json`.
+  Registry revisions are `main` until a commit hash is pinned in `models.py` (to be done once verified on the target machine).
+- Transcript schema (`transcript.json`): `segments[] = {start, end, text, words[] = {word, start, end, p}}`, seconds
+  relative to the original video.

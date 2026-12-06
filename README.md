@@ -3,7 +3,7 @@
 Portable, local AI tool that turns long videos into captioned vertical Shorts. No subscriptions or paid APIs.
 Only process videos you own or have permission to repurpose.
 
-See `docs/ARCHITECTURE.md` for the plan. Current status: **Milestone 1 (foundation)**.
+See `docs/ARCHITECTURE.md` for the plan. Current status: **Milestone 2 (transcription + model manager)**.
 
 ## Run (dev mode, Windows)
 
@@ -17,5 +17,20 @@ launch.bat videos
 
 `process` downloads, probes, extracts mono 16 kHz audio and builds a 480p / 1 fps analysis proxy under
 `processing/<id>/`. Re-running resumes; `--force` redoes everything. `--debug` writes full logs to `logs/`.
+
+### Transcription (Milestone 2)
+
+```
+launch.bat tools install            :: now also installs whisper.cpp (pinned release, SHA-256 verified)
+launch.bat models                   :: list models, sizes, licences
+launch.bat models download base     :: shows size first, resumable, checksum verified
+launch.bat models check             :: installed models vs. Hugging Face commits
+launch.bat models delete tiny
+launch.bat transcribe <id|URL|file> [--model base] [--language it]
+```
+
+Outputs in `processing/<id>/`: `transcript.json` (segments + word timestamps), `transcript.txt`, `transcript.srt`.
+Model, language and threads are set in `config.json` (`whisper` section). Changing model or language re-runs
+transcription; otherwise it is skipped. Models are stored in `models/` (manifest in `models/manifest.json`).
 
 Tests: `python -m unittest discover -s tests -v` (needs ffmpeg).

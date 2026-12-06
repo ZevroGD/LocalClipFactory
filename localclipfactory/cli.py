@@ -61,7 +61,57 @@ def cmd_tools(a, ctx) -> int:
     paths, cfg, _ = ctx
     if a.action == "install":
         tools.install(paths)
+        tools.install_whisper(paths, cfg)
     return cmd_status(a, ctx)
+
+
+def _resolve_video(a_target, paths, cfg, db, progress):
+    """Accept an existing video id, otherwise process the URL/file first."""
+    if db.get_video(a_target):
+        return a_target
+    return Pipeline(paths, cfg, db, progress).process(a_target)
+
+
+def cmd_transcribe(a, ctx) -> int:
+    paths, cfg, db = ctx
+    vid = _resolve_video(a.target, paths, cfg, db, _bar)
+    t0 = time.time()
+    res = Pipeline(paths, cfg, db, _bar).transcribe(vid, a.model, a.language, a.force)
+    segs = res["segments"]
+    words = sum(len(s.get("words", [])) for s in segs)
+    print(f"\nTranscribed in {time.time() - t0:.0f}s: {len(segs)} segments, {words} timed words, "
+          f"language={res.get('language_detected')}, model={res['model']}")
+    for s in segs[:5]:
+        print(f"  [{s['start']:7.2f}-{s['end']:7.2f}] {s['text']}")
+    if len(segs) > 5:
+        print(f"  ... see processing/{vid}/transcript.txt|srt|json")
+    return 0
+
+
+def _confirm(spec, size) -> bool:
+    if not sys.stdin.isatty():
+        return True
+    return input("  Download now? [Y/n] ").strip().lower() in ("", "y", "yes")
+
+
+def cmd_models(a, ctx) -> int:
+    from .models import ModelManager, get_spec
+    paths, cfg, _ = ctx
+    mm = ModelManager(paths, cfg)
+    if a.action == "download":
+        mm.ensure(a.key or cfg["whisper"]["model"], progress=lambda f: _bar("download", f), confirm=_confirm)
+        print("Installed.")
+    elif a.action == "delete":
+        get_spec(a.key or "")
+        print("Deleted." if mm.delete(a.key) else "Not installed.")
+    upd = mm.check_updates() if a.action == "check" else {}
+    print(f"{'model':<9}{'kind':<9}{'state':<12}{'size':>10}  licence  {'updates' if upd else ''}")
+    for r in mm.table():
+        size = f"{r['size'] / 1048576:.0f} MiB" if r["size"] else f"~{r['approx_mb']} MiB"
+        state = "installed" if r["installed"] else "-"
+        mark = " (default)" if r["key"] == cfg["whisper"]["model"] else ""
+        print(f"{r['key']:<9}{r['kind']:<9}{state:<12}{size:>10}  {r['license']:<8} {upd.get(r['key'], '')}{mark}")
+    return 0
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -72,6 +122,16 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("target", help="video URL or local file path")
     s.add_argument("--force", action="store_true", help="redo all stages")
     s.set_defaults(fn=cmd_process)
+    tr = sub.add_parser("transcribe", help="transcribe a video (id, URL or file) with whisper.cpp")
+    tr.add_argument("target", help="video id from `videos`, a URL, or a local file")
+    tr.add_argument("--model", help="model key (see `models`); default from config.json")
+    tr.add_argument("--language", help="'auto' or ISO code, e.g. en, it")
+    tr.add_argument("--force", action="store_true")
+    tr.set_defaults(fn=cmd_transcribe)
+    m = sub.add_parser("models", help="list / download / delete / check models")
+    m.add_argument("action", nargs="?", choices=["list", "download", "delete", "check"], default="list")
+    m.add_argument("key", nargs="?", help="model key for download/delete")
+    m.set_defaults(fn=cmd_models)
     sub.add_parser("videos", help="list known videos").set_defaults(fn=cmd_videos)
     sub.add_parser("status", help="show paths, tools and counts").set_defaults(fn=cmd_status)
     sub.add_parser("config", help="show effective configuration").set_defaults(fn=cmd_config)

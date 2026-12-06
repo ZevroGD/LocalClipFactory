@@ -22,7 +22,7 @@ CREATE TABLE IF NOT EXISTS stages(
 );
 CREATE TABLE IF NOT EXISTS artifacts(
   video_id TEXT NOT NULL REFERENCES videos(id),
-  kind TEXT NOT NULL,             -- source | audio | proxy | metadata
+  kind TEXT NOT NULL,             -- source | audio | proxy | metadata | transcript
   path TEXT NOT NULL,             -- relative to app root
   PRIMARY KEY(video_id, kind)
 );

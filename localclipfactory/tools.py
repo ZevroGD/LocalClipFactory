@@ -32,6 +32,15 @@ def find(paths, cfg, name: str) -> str:
     raise ToolMissing(f"'{name}' not found in tools/ or PATH. Run: launch.bat tools install")
 
 
+def find_whisper(paths, cfg) -> str:
+    p = paths.tools / "whisper" / ("whisper-cli" + EXE)
+    if p.exists():
+        return str(p)
+    if cfg["tools"]["allow_system_tools"] and shutil.which("whisper-cli"):
+        return shutil.which("whisper-cli")
+    raise ToolMissing("whisper-cli not found. Run: launch.bat tools install")
+
+
 def ytdlp_cmd(paths, cfg) -> list[str]:
     """yt-dlp binary in tools/, else the pip module (dev mode), else PATH."""
     hit = _local(paths, "yt-dlp")
@@ -53,6 +62,8 @@ def status(paths, cfg) -> dict:
     for n in ("ffmpeg", "ffprobe"):
         try: out[n] = find(paths, cfg, n)
         except ToolMissing: out[n] = None
+    try: out["whisper-cli"] = find_whisper(paths, cfg)
+    except ToolMissing: out["whisper-cli"] = None
     try: out["yt-dlp"] = " ".join(ytdlp_cmd(paths, cfg))
     except ToolMissing: out["yt-dlp"] = None
     return out
@@ -69,6 +80,51 @@ def _get(url: str, progress=None) -> bytes:
             if progress:
                 progress(done, total)
         return buf.getvalue()
+
+
+def _whisper_release(tag: str) -> dict:
+    import json
+    base = "https://api.github.com/repos/ggml-org/whisper.cpp/releases"
+    if tag != "latest":
+        return json.loads(_get(f"{base}/tags/{tag}"))
+    for rel in json.loads(_get(base + "?per_page=30")):
+        if any(a["name"] == "whisper-bin-x64.zip" for a in rel.get("assets", [])):
+            return rel
+    raise ToolMissing("No whisper.cpp release with a Windows x64 build found.")
+
+
+def install_whisper(paths, cfg, say=print) -> None:
+    """whisper.cpp CPU build (whisper-bin-x64.zip); verified against GitHub's published SHA-256 digest."""
+    if os.name != "nt":
+        raise ToolMissing("Automatic whisper.cpp download is Windows-only; build or install whisper-cli yourself.")
+    rel = _whisper_release(cfg["whisper"]["release_tag"])
+    asset = next((a for a in rel.get("assets", []) if a["name"] == "whisper-bin-x64.zip"), None)
+    if not asset:
+        raise ToolMissing(f"Release {rel.get('tag_name')} has no whisper-bin-x64.zip.")
+    digest = (asset.get("digest") or "").removeprefix("sha256:")
+    if len(digest) != 64:
+        raise ToolMissing("GitHub gave no SHA-256 digest for the whisper.cpp asset; refusing to install unverified.")
+    say(f"Downloading whisper.cpp {rel['tag_name']} ({asset['size'] >> 20} MiB) ...")
+    data = _get(asset["browser_download_url"],
+                lambda d, t: print(f"\r  whisper.cpp: {d * 100 // max(t, 1)}%   ", end="", flush=True))
+    print()
+    if hashlib.sha256(data).hexdigest() != digest:
+        raise ToolMissing("whisper.cpp checksum mismatch; not installed.")
+    dest = paths.tools / "whisper"
+    tmp = paths.tools / "whisper.new"
+    shutil.rmtree(tmp, ignore_errors=True)
+    tmp.mkdir(parents=True)
+    with zipfile.ZipFile(io.BytesIO(data)) as z:
+        for m in z.namelist():
+            if m.endswith("/") or ".." in m:
+                continue
+            (tmp / Path(m).name).write_bytes(z.read(m))      # flatten Release/ into one folder
+    if not (tmp / "whisper-cli.exe").exists():
+        shutil.rmtree(tmp, ignore_errors=True)
+        raise ToolMissing("whisper-cli.exe missing from the archive.")
+    shutil.rmtree(dest, ignore_errors=True)
+    tmp.rename(dest)
+    (dest / "VERSION.txt").write_text(rel["tag_name"] + "\n")
 
 
 def install(paths, say=print) -> None:

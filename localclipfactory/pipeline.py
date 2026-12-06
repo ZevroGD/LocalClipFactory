@@ -6,7 +6,8 @@ import shutil
 from pathlib import Path
 from typing import Callable, Optional
 
-from . import downloader, media
+from . import downloader, media, transcribe as tr
+from .models import ModelManager
 from .errors import LCFError, VideoUnavailable
 
 log = logging.getLogger("lcf.pipeline")
@@ -116,3 +117,38 @@ class Pipeline:
 
     def _proxy(self, src, out, dur):
         media.make_proxy(self.paths, self.cfg, src, out, dur, lambda f: self.progress("proxy", f))
+
+    # ---- Milestone 2: transcription ------------------------------------
+    def transcribe(self, vid: str, model_key: Optional[str] = None, language: Optional[str] = None,
+                   force: bool = False, say=print) -> dict:
+        """Transcribe processing/<id>/audio.wav. Re-runs only if missing, forced, or model/language changed."""
+        w = self.cfg["whisper"]
+        model_key = model_key or w["model"]
+        if language:
+            w["language"] = language
+        arts = self.db.artifacts(vid)
+        if "audio" not in arts:
+            raise LCFError(f"{vid} has no extracted audio (run `process` first; the video may have no audio track).")
+        wav = self.paths.abs(arts["audio"])
+        if not wav.exists():
+            raise LCFError(f"Audio file missing: {arts['audio']}. Re-run `process --force`.")
+        out = self.paths.video_work_dir(vid) / "transcript.json"
+        st = self.db.get_stage(vid, "transcribe")
+        if not force and st and st["status"] == "done" and out.exists():
+            cur = json.loads(out.read_text("utf-8"))
+            if cur.get("model") == model_key and cur.get("language_requested") == w["language"]:
+                log.info("%s: transcript already done", vid)
+                self.db.set_artifact(vid, "transcript", self.paths.rel(out))
+                return cur
+        mm = ModelManager(self.paths, self.cfg)
+        model_path = mm.ensure(model_key, say=say, progress=lambda f: self.progress("model", f))
+        self.db.stage_start(vid, "transcribe")
+        try:
+            result = tr.transcribe(self.paths, self.cfg, wav, model_path, model_key, out,
+                                   lambda f: self.progress("whisper", f))
+        except BaseException as e:
+            self.db.stage_finish(vid, "transcribe", error=str(e) or type(e).__name__)
+            raise
+        self.db.stage_finish(vid, "transcribe")
+        self.db.set_artifact(vid, "transcript", self.paths.rel(out))
+        return result

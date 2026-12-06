@@ -17,6 +17,15 @@ DEFAULTS = {
         "ffmpeg_threads": 2,
     },
     "tools": {"allow_system_tools": True},
+    "whisper": {
+        "release_tag": "b5907",       # pinned whisper.cpp binary release; "latest" = newest with a Windows x64 zip
+        "model": "base",              # key in models.registry
+        "language": "auto",           # "auto" or an ISO code such as "en", "it", "de"
+        "threads": 4,                 # physical cores; do not set to 8 on a 4C/8T CPU
+        "word_timestamps": True,
+        "retries": 1,
+    },
+    "models": {"hf_endpoint": "https://huggingface.co"},
     "logging": {"level": "INFO"},
 }
 
