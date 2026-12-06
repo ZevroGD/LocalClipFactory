@@ -1,0 +1,3 @@
+# Dev mode only. Milestone 1 has no required third-party packages:
+# yt-dlp and ffmpeg are used as external binaries (tools/ dir, installed by `tools install`).
+# Optional for dev: pip install yt-dlp  (used if tools/yt-dlp is absent)

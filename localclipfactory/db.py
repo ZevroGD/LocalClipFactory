@@ -1,0 +1,101 @@
+"""SQLite state. Paths are stored relative to the app root so the folder can be moved."""
+import sqlite3
+import time
+from contextlib import contextmanager
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT);
+CREATE TABLE IF NOT EXISTS videos(
+  id TEXT PRIMARY KEY,            -- YouTube id, or local-<hash> for local files
+  source TEXT NOT NULL,           -- url or original file path
+  title TEXT, channel TEXT, duration REAL,
+  status TEXT NOT NULL DEFAULT 'new',   -- new | processing | ready | failed
+  error TEXT,
+  created REAL NOT NULL, updated REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS stages(
+  video_id TEXT NOT NULL REFERENCES videos(id),
+  stage TEXT NOT NULL,
+  status TEXT NOT NULL,           -- running | done | failed
+  started REAL, finished REAL, error TEXT,
+  PRIMARY KEY(video_id, stage)
+);
+CREATE TABLE IF NOT EXISTS artifacts(
+  video_id TEXT NOT NULL REFERENCES videos(id),
+  kind TEXT NOT NULL,             -- source | audio | proxy | metadata
+  path TEXT NOT NULL,             -- relative to app root
+  PRIMARY KEY(video_id, kind)
+);
+"""
+SCHEMA_VERSION = "1"
+
+
+class DB:
+    def __init__(self, path):
+        self.conn = sqlite3.connect(str(path), timeout=30)
+        self.conn.row_factory = sqlite3.Row
+        self.conn.execute("PRAGMA journal_mode=WAL")
+        self.conn.execute("PRAGMA foreign_keys=ON")
+        self.conn.executescript(SCHEMA)
+        self.conn.execute("INSERT OR IGNORE INTO meta VALUES('schema_version', ?)", (SCHEMA_VERSION,))
+        # Crash recovery: anything left 'running' by a dead process is retried.
+        self.conn.execute("UPDATE stages SET status='failed', error='interrupted' WHERE status='running'")
+        self.conn.execute("UPDATE videos SET status='failed', error='interrupted' WHERE status='processing'")
+        self.conn.commit()
+
+    @contextmanager
+    def tx(self):
+        try:
+            yield self.conn
+            self.conn.commit()
+        except Exception:
+            self.conn.rollback()
+            raise
+
+    def close(self): self.conn.close()
+
+    # videos
+    def upsert_video(self, vid, source, title=None, channel=None, duration=None):
+        now = time.time()
+        with self.tx() as c:
+            c.execute("""INSERT INTO videos(id,source,title,channel,duration,created,updated)
+                         VALUES(?,?,?,?,?,?,?)
+                         ON CONFLICT(id) DO UPDATE SET
+                           title=COALESCE(excluded.title,title), channel=COALESCE(excluded.channel,channel),
+                           duration=COALESCE(excluded.duration,duration), updated=excluded.updated""",
+                      (vid, source, title, channel, duration, now, now))
+
+    def set_video_status(self, vid, status, error=None):
+        with self.tx() as c:
+            c.execute("UPDATE videos SET status=?, error=?, updated=? WHERE id=?",
+                      (status, error, time.time(), vid))
+
+    def get_video(self, vid): 
+        return self.conn.execute("SELECT * FROM videos WHERE id=?", (vid,)).fetchone()
+
+    def list_videos(self):
+        return self.conn.execute("SELECT * FROM videos ORDER BY created DESC").fetchall()
+
+    # stages
+    def get_stage(self, vid, stage):
+        return self.conn.execute("SELECT * FROM stages WHERE video_id=? AND stage=?", (vid, stage)).fetchone()
+
+    def stage_start(self, vid, stage):
+        with self.tx() as c:
+            c.execute("""INSERT INTO stages(video_id,stage,status,started) VALUES(?,?, 'running', ?)
+                         ON CONFLICT(video_id,stage) DO UPDATE SET status='running', started=excluded.started,
+                         finished=NULL, error=NULL""", (vid, stage, time.time()))
+
+    def stage_finish(self, vid, stage, error=None):
+        with self.tx() as c:
+            c.execute("UPDATE stages SET status=?, finished=?, error=? WHERE video_id=? AND stage=?",
+                      ("failed" if error else "done", time.time(), error, vid, stage))
+
+    # artifacts
+    def set_artifact(self, vid, kind, rel_path):
+        with self.tx() as c:
+            c.execute("INSERT OR REPLACE INTO artifacts VALUES(?,?,?)", (vid, kind, rel_path))
+
+    def artifacts(self, vid):
+        return {r["kind"]: r["path"] for r in
+                self.conn.execute("SELECT kind,path FROM artifacts WHERE video_id=?", (vid,))}

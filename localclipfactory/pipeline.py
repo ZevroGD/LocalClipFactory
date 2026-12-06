@@ -1,0 +1,118 @@
+"""Milestone 1 pipeline: acquire -> probe -> audio -> proxy. Each stage is resumable and idempotent."""
+import hashlib
+import json
+import logging
+import shutil
+from pathlib import Path
+from typing import Callable, Optional
+
+from . import downloader, media
+from .errors import LCFError, VideoUnavailable
+
+log = logging.getLogger("lcf.pipeline")
+Progress = Callable[[str, float], None]   # (label, 0..1)
+
+
+class Pipeline:
+    def __init__(self, paths, cfg, db, progress: Optional[Progress] = None):
+        self.paths, self.cfg, self.db = paths, cfg, db
+        self.progress = progress or (lambda label, f: None)
+
+    # ---- entry points -------------------------------------------------
+    def process(self, target: str, force: bool = False) -> str:
+        """target is a URL or an existing local file. Returns the video id."""
+        local = Path(target)
+        if local.is_file():
+            vid = "local-" + hashlib.sha1(str(local.resolve()).encode()).hexdigest()[:10]
+            self.db.upsert_video(vid, str(local.resolve()), title=local.stem)
+            acquire = lambda: self._copy_local(vid, local)
+        else:
+            info = downloader.fetch_info(self.paths, self.cfg, target)
+            vid = info["id"]
+            limit = self.cfg["limits"]["max_video_duration_s"]
+            if info["duration"] > limit:
+                raise VideoUnavailable(f"video is {info['duration']/60:.0f} min; limit is {limit/60:.0f} min "
+                                       f"(limits.max_video_duration_s)")
+            self.db.upsert_video(vid, target, info["title"], info["channel"], info["duration"])
+            acquire = lambda: downloader.download(self.paths, self.cfg, target,
+                                                  self.paths.video_download_dir(vid),
+                                                  lambda f: self.progress("download", f))
+        self._run(vid, acquire, force)
+        return vid
+
+    # ---- stages --------------------------------------------------------
+    def _run(self, vid: str, acquire, force: bool) -> None:
+        work = self.paths.video_work_dir(vid)
+        work.mkdir(parents=True, exist_ok=True)
+        self.db.set_video_status(vid, "processing")
+        try:
+            src = self._stage(vid, "download", force, None, acquire)
+            self.db.set_artifact(vid, "source", self.paths.rel(src))
+            meta_path = work / "metadata.json"
+            meta = self._stage(vid, "probe", force, meta_path, lambda: self._probe(src, meta_path))
+            self.db.upsert_video(vid, self.db.get_video(vid)["source"], duration=meta["duration"])
+            dur = meta["duration"]
+            if not meta["audio"]:
+                log.warning("%s has no audio stream; skipping audio extraction", vid)
+            else:
+                wav = work / "audio.wav"
+                self._stage(vid, "audio", force, wav, lambda: self._audio(src, wav, dur))
+                self.db.set_artifact(vid, "audio", self.paths.rel(wav))
+            proxy = work / "proxy.mp4"
+            self._stage(vid, "proxy", force, proxy, lambda: self._proxy(src, proxy, dur))
+            self.db.set_artifact(vid, "proxy", self.paths.rel(proxy))
+            self.db.set_artifact(vid, "metadata", self.paths.rel(meta_path))
+            self.db.set_video_status(vid, "ready")
+        except (LCFError, KeyboardInterrupt, Exception) as e:
+            self.db.set_video_status(vid, "failed", str(e) or type(e).__name__)
+            raise
+
+    def _stage(self, vid, name, force, output: Optional[Path], fn):
+        """Skip if recorded done and output still exists; otherwise run and record."""
+        st = self.db.get_stage(vid, name)
+        if not force and st and st["status"] == "done":
+            if name == "download":
+                existing = self._find_source(vid)
+                if existing:
+                    log.info("%s: stage %s already done", vid, name)
+                    return existing
+            elif output and output.exists():
+                log.info("%s: stage %s already done", vid, name)
+                return json.loads(output.read_text("utf-8")) if output.suffix == ".json" else output
+        self.db.stage_start(vid, name)
+        try:
+            result = fn()
+        except BaseException as e:
+            self.db.stage_finish(vid, name, error=str(e) or type(e).__name__)
+            raise
+        self.db.stage_finish(vid, name)
+        return result
+
+    def _find_source(self, vid) -> Optional[Path]:
+        d = self.paths.video_download_dir(vid)
+        for p in sorted(d.glob("source.*")) if d.exists() else []:
+            if p.suffix not in (".json", ".part"):
+                return p
+        return None
+
+    def _copy_local(self, vid, src: Path) -> Path:
+        d = self.paths.video_download_dir(vid)
+        d.mkdir(parents=True, exist_ok=True)
+        dst = d / ("source" + src.suffix.lower())
+        if not dst.exists():
+            part = dst.with_name(dst.name + ".part")
+            shutil.copy2(src, part)          # original is only read, never modified
+            part.replace(dst)
+        return dst
+
+    def _probe(self, src: Path, out: Path) -> dict:
+        meta = media.probe(self.paths, self.cfg, src)
+        meta["source_file"] = src.name
+        out.write_text(json.dumps(meta, indent=2), encoding="utf-8")
+        return meta
+
+    def _audio(self, src, out, dur):
+        media.extract_audio(self.paths, self.cfg, src, out, dur, lambda f: self.progress("audio", f))
+
+    def _proxy(self, src, out, dur):
+        media.make_proxy(self.paths, self.cfg, src, out, dur, lambda f: self.progress("proxy", f))
