@@ -26,6 +26,31 @@ DEFAULTS = {
         "retries": 1,
     },
     "models": {"hf_endpoint": "https://huggingface.co"},
+    "llm": {
+        "model": "qwen2.5-1.5b",      # key in models.registry (llm kind)
+        "release_tag": "b13028",      # pinned llama.cpp binary release; "latest" = newest
+        "threads": 4,
+        "ctx": 4096,
+        "max_tokens": 900,
+        "temperature": 0.2,
+        "startup_timeout_s": 240,
+        "request_timeout_s": 900,
+    },
+    "highlights": {
+        "min_s": 20,
+        "max_s": 60,
+        "final_count": 5,
+        "target_candidates": 15,      # goal; the real number depends on how much usable speech there is
+        "max_clips_per_window": 4,
+        "window_chars": 4500,         # transcript characters per LLM request (fits a 4k context)
+        "window_overlap_units": 3,
+        "min_speech_s": 30,           # refuse to analyse videos with less speech than this
+        "max_internal_gap_s": 8.0,    # hard reject: longer silence inside a clip
+        "warn_internal_gap_s": 4.0,
+        "min_speech_ratio": 0.6,      # penalty below this; hard reject below 0.35
+        "overlap_limit": 0.25,        # max shared fraction of the shorter clip
+        "similarity_limit": 0.6,      # word-set Jaccard above this = near duplicate
+    },
     "logging": {"level": "INFO"},
 }
 

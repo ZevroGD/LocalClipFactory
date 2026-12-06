@@ -3,7 +3,7 @@
 Portable, local AI tool that turns long videos into captioned vertical Shorts. No subscriptions or paid APIs.
 Only process videos you own or have permission to repurpose.
 
-See `docs/ARCHITECTURE.md` for the plan. Current status: **Milestone 2 (transcription + model manager)**.
+See `docs/ARCHITECTURE.md` for the plan. Current status: **Milestone 3 (highlight detection with a local LLM)**.
 
 ## Run (dev mode, Windows)
 
@@ -32,5 +32,18 @@ launch.bat transcribe <id|URL|file> [--model base] [--language it]
 Outputs in `processing/<id>/`: `transcript.json` (segments + word timestamps), `transcript.txt`, `transcript.srt`.
 Model, language and threads are set in `config.json` (`whisper` section). Changing model or language re-runs
 transcription; otherwise it is skipped. Models are stored in `models/` (manifest in `models/manifest.json`).
+
+### Highlight detection (Milestone 3)
+
+```
+launch.bat tools install                 :: also installs llama.cpp (pinned, SHA-256 verified)
+launch.bat models                        :: now lists LLMs too (default qwen2.5-1.5b, Apache-2.0, ~1 GB)
+launch.bat highlights <id|URL|file> [--model qwen2.5-3b] [--count 5]
+```
+
+Needs a transcript (it runs `transcribe` first if missing). The model is started as a local server on 127.0.0.1 for the
+run and stopped afterwards. Results: `processing/<id>/candidates.json` and the `candidates` table, including rejected
+and dropped candidates with reasons. Scores are estimated content quality, not predicted views.
+`qwen2.5-3b` is better but is under a research / non-commercial licence.
 
 Tests: `python -m unittest discover -s tests -v` (needs ffmpeg).

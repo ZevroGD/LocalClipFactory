@@ -2,11 +2,13 @@
 import hashlib
 import json
 import logging
+import os
 import shutil
 from pathlib import Path
 from typing import Callable, Optional
 
-from . import downloader, media, transcribe as tr
+from . import downloader, highlights as hl, media, transcribe as tr
+from .llm import LlamaServer
 from .models import ModelManager
 from .errors import LCFError, VideoUnavailable
 
@@ -151,4 +153,47 @@ class Pipeline:
             raise
         self.db.stage_finish(vid, "transcribe")
         self.db.set_artifact(vid, "transcript", self.paths.rel(out))
+        return result
+
+    # ---- Milestone 3: highlight detection ------------------------------
+    def highlights(self, vid: str, model_key: Optional[str] = None, count: Optional[int] = None,
+                   force: bool = False, say=print, confirm=None) -> dict:
+        """Transcript -> ranked clip candidates (candidates.json + DB). Skipped if inputs and settings are unchanged."""
+        hc = self.cfg["highlights"]
+        if count:
+            hc["final_count"] = count
+        model_key = model_key or self.cfg["llm"]["model"]
+        arts = self.db.artifacts(vid)
+        if "transcript" not in arts or not self.paths.abs(arts["transcript"]).exists():
+            raise LCFError(f"{vid} has no transcript. Run `transcribe` first.")
+        tpath = self.paths.abs(arts["transcript"])
+        transcript = json.loads(tpath.read_text("utf-8"))
+        meta = json.loads(self.paths.abs(arts["metadata"]).read_text("utf-8")) if "metadata" in arts else {}
+        has_audio = "audio" in arts and self.paths.abs(arts["audio"]).exists()
+        fingerprint = hashlib.sha1(json.dumps([hashlib.sha1(tpath.read_bytes()).hexdigest(), model_key, hc, self.cfg["llm"]["ctx"]],
+                                              sort_keys=True).encode()).hexdigest()
+        out = self.paths.video_work_dir(vid) / "candidates.json"
+        st = self.db.get_stage(vid, "highlights")
+        if not force and st and st["status"] == "done" and out.exists():
+            cur = json.loads(out.read_text("utf-8"))
+            if cur.get("fingerprint") == fingerprint:
+                log.info("%s: highlights already done", vid)
+                return cur
+        mm = ModelManager(self.paths, self.cfg)
+        model_path = mm.ensure(model_key, say=say, progress=lambda f: self.progress("model", f), confirm=confirm)
+        self.db.stage_start(vid, "highlights")
+        try:
+            with LlamaServer(self.paths, self.cfg, model_path) as llm:
+                result = hl.analyse(transcript["segments"], float(meta.get("duration") or 0), has_audio, hc, llm,
+                                    model_key, lambda f: self.progress("analyse", f))
+        except BaseException as e:
+            self.db.stage_finish(vid, "highlights", error=str(e) or type(e).__name__)
+            raise
+        result["fingerprint"] = fingerprint
+        part = out.with_suffix(".json.part")
+        part.write_text(json.dumps(result, ensure_ascii=False, indent=1), encoding="utf-8")
+        os.replace(part, out)
+        self.db.replace_candidates(vid, result["candidates"])
+        self.db.set_artifact(vid, "candidates", self.paths.rel(out))
+        self.db.stage_finish(vid, "highlights")
         return result

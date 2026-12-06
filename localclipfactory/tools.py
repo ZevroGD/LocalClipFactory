@@ -41,6 +41,15 @@ def find_whisper(paths, cfg) -> str:
     raise ToolMissing("whisper-cli not found. Run: launch.bat tools install")
 
 
+def find_llama_server(paths, cfg) -> str:
+    p = paths.tools / "llama" / ("llama-server" + EXE)
+    if p.exists():
+        return str(p)
+    if cfg["tools"]["allow_system_tools"] and shutil.which("llama-server"):
+        return shutil.which("llama-server")
+    raise ToolMissing("llama-server not found. Run: launch.bat tools install")
+
+
 def ytdlp_cmd(paths, cfg) -> list[str]:
     """yt-dlp binary in tools/, else the pip module (dev mode), else PATH."""
     hit = _local(paths, "yt-dlp")
@@ -64,6 +73,8 @@ def status(paths, cfg) -> dict:
         except ToolMissing: out[n] = None
     try: out["whisper-cli"] = find_whisper(paths, cfg)
     except ToolMissing: out["whisper-cli"] = None
+    try: out["llama-server"] = find_llama_server(paths, cfg)
+    except ToolMissing: out["llama-server"] = None
     try: out["yt-dlp"] = " ".join(ytdlp_cmd(paths, cfg))
     except ToolMissing: out["yt-dlp"] = None
     return out
@@ -122,6 +133,42 @@ def install_whisper(paths, cfg, say=print) -> None:
     if not (tmp / "whisper-cli.exe").exists():
         shutil.rmtree(tmp, ignore_errors=True)
         raise ToolMissing("whisper-cli.exe missing from the archive.")
+    shutil.rmtree(dest, ignore_errors=True)
+    tmp.rename(dest)
+    (dest / "VERSION.txt").write_text(rel["tag_name"] + "\n")
+
+
+def install_llama(paths, cfg, say=print) -> None:
+    """llama.cpp CPU build (win-cpu-x64 zip, includes llama-server); verified against GitHub's SHA-256 digest."""
+    import json
+    if os.name != "nt":
+        raise ToolMissing("Automatic llama.cpp download is Windows-only; install llama-server yourself.")
+    tag = cfg["llm"]["release_tag"]
+    url = "https://api.github.com/repos/ggml-org/llama.cpp/releases/" + ("latest" if tag == "latest" else f"tags/{tag}")
+    rel = json.loads(_get(url))
+    asset = next((a for a in rel.get("assets", []) if a["name"].endswith("-bin-win-cpu-x64.zip")), None)
+    if not asset:
+        raise ToolMissing(f"llama.cpp release {rel.get('tag_name')} has no win-cpu-x64 build.")
+    digest = (asset.get("digest") or "").removeprefix("sha256:")
+    if len(digest) != 64:
+        raise ToolMissing("GitHub gave no SHA-256 digest for the llama.cpp asset; refusing to install unverified.")
+    say(f"Downloading llama.cpp {rel['tag_name']} ({asset['size'] >> 20} MiB) ...")
+    data = _get(asset["browser_download_url"],
+                lambda d, t: print(f"\r  llama.cpp: {d * 100 // max(t, 1)}%   ", end="", flush=True))
+    print()
+    if hashlib.sha256(data).hexdigest() != digest:
+        raise ToolMissing("llama.cpp checksum mismatch; not installed.")
+    dest, tmp = paths.tools / "llama", paths.tools / "llama.new"
+    shutil.rmtree(tmp, ignore_errors=True)
+    tmp.mkdir(parents=True)
+    with zipfile.ZipFile(io.BytesIO(data)) as z:
+        for m in z.namelist():
+            if m.endswith("/") or ".." in m:
+                continue
+            (tmp / Path(m).name).write_bytes(z.read(m))
+    if not (tmp / "llama-server.exe").exists():
+        shutil.rmtree(tmp, ignore_errors=True)
+        raise ToolMissing("llama-server.exe missing from the archive.")
     shutil.rmtree(dest, ignore_errors=True)
     tmp.rename(dest)
     (dest / "VERSION.txt").write_text(rel["tag_name"] + "\n")

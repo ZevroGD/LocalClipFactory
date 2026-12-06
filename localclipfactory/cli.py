@@ -62,6 +62,7 @@ def cmd_tools(a, ctx) -> int:
     if a.action == "install":
         tools.install(paths)
         tools.install_whisper(paths, cfg)
+        tools.install_llama(paths, cfg)
     return cmd_status(a, ctx)
 
 
@@ -88,6 +89,34 @@ def cmd_transcribe(a, ctx) -> int:
     return 0
 
 
+def cmd_highlights(a, ctx) -> int:
+    paths, cfg, db = ctx
+    vid = _resolve_video(a.target, paths, cfg, db, _bar)
+    pl = Pipeline(paths, cfg, db, _bar)
+    if "transcript" not in db.artifacts(vid):
+        pl.transcribe(vid)
+    t0 = time.time()
+    res = pl.highlights(vid, a.model, a.count, a.force, confirm=_confirm)
+    cands = res["candidates"]
+    sp = res["speech"]
+    print(f"\nAnalysed in {time.time() - t0:.0f}s with {res['model']}: {sp['speech_units']} speech lines "
+          f"({sp['speech_seconds']:.0f}s), {len(cands)} candidates. Scores = estimated content quality, not views.")
+    for c in cands:
+        tag = f"#{c['rank']} {c['status']}" if c.get("rank") else c["status"]
+        print(f"\n  {tag:<12} {c['start']:8.1f}-{c['end']:<8.1f} {c['duration']:4.0f}s  score {c['final_score']:5.1f}  {c['title']}")
+        if c["status"] in ("rejected", "dropped"):
+            print(f"      rejected: {c['reject_reason']}")
+        else:
+            print(f"      why: {c['reason']}")
+            for p_ in c["penalties"]:
+                print(f"      -{p_['points']}: {p_['why']}")
+    bad = [w for w in res["windows"] if "error" in w]
+    if bad:
+        print(f"\n  note: {len(bad)} of {len(res['windows'])} transcript windows produced no usable output (see logs).")
+    print(f"\nSaved: processing/{vid}/candidates.json")
+    return 0
+
+
 def _confirm(spec, size) -> bool:
     if not sys.stdin.isatty():
         return True
@@ -109,7 +138,8 @@ def cmd_models(a, ctx) -> int:
     for r in mm.table():
         size = f"{r['size'] / 1048576:.0f} MiB" if r["size"] else f"~{r['approx_mb']} MiB"
         state = "installed" if r["installed"] else "-"
-        mark = " (default)" if r["key"] == cfg["whisper"]["model"] else ""
+        default = cfg["whisper"]["model"] if r["kind"] == "whisper" else cfg["llm"]["model"]
+        mark = (" (default)" if r["key"] == default else "") + (f"  ! {r['note']}" if r["note"] else "")
         print(f"{r['key']:<9}{r['kind']:<9}{state:<12}{size:>10}  {r['license']:<8} {upd.get(r['key'], '')}{mark}")
     return 0
 
@@ -128,6 +158,12 @@ def build_parser() -> argparse.ArgumentParser:
     tr.add_argument("--language", help="'auto' or ISO code, e.g. en, it")
     tr.add_argument("--force", action="store_true")
     tr.set_defaults(fn=cmd_transcribe)
+    h = sub.add_parser("highlights", help="find ranked standalone clip candidates from the transcript (local LLM)")
+    h.add_argument("target", help="video id, URL or local file (transcribes first if needed)")
+    h.add_argument("--model", help="LLM key (see `models`); default from config.json")
+    h.add_argument("--count", type=int, help="how many clips to mark as selected")
+    h.add_argument("--force", action="store_true")
+    h.set_defaults(fn=cmd_highlights)
     m = sub.add_parser("models", help="list / download / delete / check models")
     m.add_argument("action", nargs="?", choices=["list", "download", "delete", "check"], default="list")
     m.add_argument("key", nargs="?", help="model key for download/delete")

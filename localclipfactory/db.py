@@ -20,9 +20,16 @@ CREATE TABLE IF NOT EXISTS stages(
   started REAL, finished REAL, error TEXT,
   PRIMARY KEY(video_id, stage)
 );
+CREATE TABLE IF NOT EXISTS candidates(
+  video_id TEXT NOT NULL REFERENCES videos(id),
+  cand_id TEXT NOT NULL,
+  rank INTEGER, status TEXT NOT NULL, final_score REAL,
+  start REAL NOT NULL, end REAL NOT NULL, title TEXT, data TEXT NOT NULL,   -- data = full candidate JSON
+  PRIMARY KEY(video_id, cand_id)
+);
 CREATE TABLE IF NOT EXISTS artifacts(
   video_id TEXT NOT NULL REFERENCES videos(id),
-  kind TEXT NOT NULL,             -- source | audio | proxy | metadata | transcript
+  kind TEXT NOT NULL,             -- source | audio | proxy | metadata | transcript | candidates
   path TEXT NOT NULL,             -- relative to app root
   PRIMARY KEY(video_id, kind)
 );
@@ -99,3 +106,16 @@ class DB:
     def artifacts(self, vid):
         return {r["kind"]: r["path"] for r in
                 self.conn.execute("SELECT kind,path FROM artifacts WHERE video_id=?", (vid,))}
+
+    # candidates
+    def replace_candidates(self, vid, cands: list[dict]):
+        import json
+        with self.tx() as c:
+            c.execute("DELETE FROM candidates WHERE video_id=?", (vid,))
+            c.executemany("INSERT INTO candidates VALUES(?,?,?,?,?,?,?,?,?)",
+                          [(vid, k["id"], k.get("rank"), k["status"], k["final_score"], k["start"], k["end"],
+                            k["title"], json.dumps(k, ensure_ascii=False)) for k in cands])
+
+    def list_candidates(self, vid):
+        return self.conn.execute("SELECT * FROM candidates WHERE video_id=? ORDER BY COALESCE(rank,1e9), final_score DESC",
+                                 (vid,)).fetchall()

@@ -1,6 +1,6 @@
 # LocalClip Factory - architecture review and plan
 
-Status: Milestones 1-2 implemented (M2: whisper.cpp subprocess, model manager; tested against a mock model host and a fake whisper-cli; real whisper-cli/HF not yet exercised on Windows). Milestone 1 implemented and tested on Linux (ffmpeg pipeline, DB, resume, relocation).
+Status: Milestones 1-3 implemented (M3 tested with a fake LLM server and a mock model host; real llama.cpp/Qwen not yet run on the target machine) (M2: whisper.cpp subprocess, model manager; tested against a mock model host and a fake whisper-cli; real whisper-cli/HF not yet exercised on Windows). Milestone 1 implemented and tested on Linux (ffmpeg pipeline, DB, resume, relocation).
 Not yet tested on Windows 11 or against live YouTube: see "Unverified" below.
 Figures marked ~ are estimates from general knowledge of these tools, not measurements on a Ryzen 5 3500U.
 
@@ -26,8 +26,8 @@ Figures marked ~ are estimates from general knowledge of these tools, not measur
 | Transcription (default) | whisper.cpp `ggml-base` multilingual (q5_1 if quality is acceptable) | ~140 MB (~60 MB q5_1) / ~0.4-0.5 GB |
 | Transcription (fallback) | `ggml-tiny` | ~75 MB / ~0.3 GB |
 | Transcription (English-only option) | `ggml-base.en` | ~140 MB / ~0.4-0.5 GB |
-| LLM (default) | Qwen2.5-3B-Instruct Q4_K_M GGUF | ~2.0 GB / ~2.5-3 GB at 4k ctx |
-| LLM (low-resource) | Qwen2.5-1.5B-Instruct Q4_K_M | ~1.1 GB / ~1.5-2 GB |
+| LLM (default, changed in M3) | Qwen2.5-1.5B-Instruct Q4_K_M GGUF, Apache-2.0 | ~0.95 GB / ~1.5-2 GB at 4k ctx |
+| LLM (better quality, optional) | Qwen2.5-3B-Instruct Q4_K_M, Qwen-Research licence (non-commercial) | ~2.1 GB / ~2.5-3 GB |
 
 Revisions are pinned in a model registry with SHA-256 and licence fields. Verify the current licence and best
 available small model at implementation time; this space changes quickly.
@@ -88,3 +88,15 @@ llama.cpp) live in `tools/`. Licences: FFmpeg essentials build (GPL), yt-dlp (Un
   Registry revisions are `main` until a commit hash is pinned in `models.py` (to be done once verified on the target machine).
 - Transcript schema (`transcript.json`): `segments[] = {start, end, text, words[] = {word, start, end, p}}`, seconds
   relative to the original video.
+
+## Milestone 3 notes
+
+- Why the default LLM changed: the 3B Qwen2.5 model is released under a research / non-commercial licence, which is a
+  problem if the clips are monetised. The 1.5B model is Apache-2.0. The 3B stays available via `--model qwen2.5-3b`.
+- llama.cpp runs as `llama-server` on 127.0.0.1 (random port), one request at a time, started per run and killed
+  afterwards. Output is JSON-schema constrained *and* validated; invalid output gets one retry at temperature 0.
+- The model proposes ranges of numbered transcript lines (never timestamps). Timestamps come from the transcript.
+- Deterministic stage: non-speech/repeat filtering, duration fitting to whole lines, timestamp validity, audio present,
+  silence inside the clip, start/end heuristics (English-only for "mid-thought" starts), overlap and near-duplicate removal.
+- Score = weighted model scores (0-100) minus deterministic penalties. Candidate status: selected / reserve / dropped / rejected.
+- Number of candidates depends on how much speech exists; the 15-20 target is a goal, not guaranteed.

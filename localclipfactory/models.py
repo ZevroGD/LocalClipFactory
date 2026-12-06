@@ -31,6 +31,7 @@ class ModelSpec:
     license: str
     description: str
     sha256: Optional[str] = None
+    note: str = ""
 
 
 REGISTRY: dict[str, ModelSpec] = {s.key: s for s in [
@@ -40,6 +41,13 @@ REGISTRY: dict[str, ModelSpec] = {s.key: s for s in [
               "Whisper base, multilingual. Recommended default."),
     ModelSpec("base.en", "whisper", "ggerganov/whisper.cpp", "ggml-base.en.bin", "main", 148, "MIT",
               "Whisper base, English only."),
+    ModelSpec("qwen2.5-1.5b", "llm", "Qwen/Qwen2.5-1.5B-Instruct-GGUF", "qwen2.5-1.5b-instruct-q4_k_m.gguf",
+              "main", 940, "Apache-2.0",
+              "Qwen2.5 1.5B Instruct, Q4_K_M. Default: ~1.5-2 GB RAM, permissive licence."),
+    ModelSpec("qwen2.5-3b", "llm", "Qwen/Qwen2.5-3B-Instruct-GGUF", "qwen2.5-3b-instruct-q4_k_m.gguf",
+              "main", 2000, "Qwen-Research",
+              "Qwen2.5 3B Instruct, Q4_K_M. Better quality, ~2.5-3 GB RAM.",
+              note="Research/non-commercial licence: not for monetised use without Alibaba Cloud's permission."),
 ]}
 
 
@@ -84,7 +92,7 @@ class ModelManager:
             inst = self.installed(s)
             rows.append({"key": s.key, "kind": s.kind, "installed": inst,
                          "size": self.path_of(s).stat().st_size if inst else None,
-                         "approx_mb": s.approx_mb, "license": s.license, "description": s.description,
+                         "approx_mb": s.approx_mb, "license": s.license, "description": s.description, "note": s.note,
                          "commit": man.get(s.key, {}).get("commit") if inst else None})
         return rows
 
@@ -113,6 +121,8 @@ class ModelManager:
         info = self.remote_info(spec)
         size = info["size"] or spec.approx_mb * 1048576
         say(f"Model '{spec.key}' ({spec.license}) is not installed: {_fmt(size)} download from {spec.repo}")
+        if spec.note:
+            say(f"  NOTE: {spec.note}")
         if confirm and not confirm(spec, size):
             raise ModelError("Download declined.")
         dest = self.path_of(spec)
