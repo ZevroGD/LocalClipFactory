@@ -171,6 +171,32 @@ def cmd_clips(a, ctx) -> int:
     return 0
 
 
+def cmd_gui(a, ctx) -> int:
+    import os, subprocess, threading, webbrowser
+    from .gui.server import make_server
+    paths, cfg, db = ctx
+    db.close()                                    # crash recovery already ran when `db` was opened
+    srv, app = make_server(paths, a.port)
+    url = f"http://127.0.0.1:{srv.server_address[1]}/?t={app.token}"
+    print(f"LocalClip Factory GUI: {url}\n(keep this window open; press Ctrl+C or use Quit in the app to stop)")
+    if not a.no_open:
+        def opener():
+            edge = [os.path.join(os.environ.get(v, ""), r"Microsoft\Edge\Application\msedge.exe")
+                    for v in ("ProgramFiles(x86)", "ProgramFiles")]
+            for exe in edge:
+                if os.name == "nt" and os.path.exists(exe):
+                    subprocess.Popen([exe, f"--app={url}"]); return
+            webbrowser.open(url)
+        threading.Timer(0.5, opener).start()
+    try:
+        srv.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        app.runner.shutdown(); srv.server_close()
+    return 0
+
+
 def _confirm(spec, size) -> bool:
     if not sys.stdin.isatty():
         return True
@@ -228,6 +254,10 @@ def build_parser() -> argparse.ArgumentParser:
     pr.add_argument("--no-qc", action="store_true")
     pr.add_argument("--force", action="store_true")
     pr.set_defaults(fn=cmd_produce)
+    g = sub.add_parser("gui", help="open the graphical interface in your browser (local only)")
+    g.add_argument("--port", type=int, default=8765)
+    g.add_argument("--no-open", action="store_true", help="do not open a window automatically")
+    g.set_defaults(fn=cmd_gui)
     cl = sub.add_parser("clips", help="list produced clips with QC decisions")
     cl.add_argument("target", help="video id")
     cl.set_defaults(fn=cmd_clips)
@@ -245,6 +275,9 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv=None) -> int:
+    argv = list(sys.argv[1:] if argv is None else argv)
+    if not argv:
+        argv = ["gui"]            # double-clicking launch.bat opens the graphical interface
     a = build_parser().parse_args(argv)
     paths = Paths().ensure()
     try:

@@ -6,3 +6,4 @@ class VideoUnavailable(LCFError): pass
 class DownloadError(LCFError): pass
 class MediaError(LCFError): pass
 class ConfigError(LCFError): pass
+class Cancelled(LCFError): pass

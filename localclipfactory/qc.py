@@ -80,9 +80,10 @@ def deterministic(paths, cfg, mp4: Path, expected_dur: float, cap_stats: dict, c
                                                               "size_bytes": info["size_bytes"]}}
 
 
-SYSTEM = ("You are a strict quality reviewer for YouTube Shorts clips. Judge only from the transcript and metadata "
-          "given. Reject clips that need missing context, are incoherent, are mostly noise or shouting, or whose "
-          "title does not match the content. Reply with JSON only.")
+SYSTEM = ("You are a quality reviewer for YouTube Shorts clips. Judge only the CONTENT, from the transcript given: "
+          "hook, context, interest and ending. Audio level and caption speed are measured separately; do not judge "
+          "them. The transcript comes from speech recognition and may contain small errors; do not reject a clip "
+          "only because of a few wrong words. Reply with JSON only.")
 
 
 def schema() -> dict:
@@ -94,11 +95,13 @@ def schema() -> dict:
 
 
 def model_review(llm, transcript: str, meta: dict, det: dict) -> dict:
-    issues = "; ".join(det["soft"] + det["hard"]) or "none"
-    user = (f"Clip transcript:\n{transcript[:1800]}\n\nTitle: {meta['title']}\nDescription: {meta['summary'] or '(none)'}\n"
-            f"Automatic checks found: {issues}\n\nScore 0-10: hook (strong opening), context (understandable alone), "
-            f"interest, ending (satisfying, not abrupt), metadata_relevance (title/description match the content). "
-            f"Then decide ACCEPT, REJECT or NEEDS_REVIEW and explain briefly. Be critical.")
+    grounded = meta.get("grounded", True)
+    meta_part = (f"Title: {meta['title']}\nDescription: {meta['summary'] or '(none)'}\n" if grounded else
+                 "The title is an automatic plain fallback; do not judge the title (give metadata_relevance 5).\n")
+    user = (f"Clip transcript:\n{transcript[:1800]}\n\n{meta_part}\n"
+            f"Score 0-10: hook (strong opening), context (understandable alone), interest, ending (satisfying, not "
+            f"abrupt), metadata_relevance. Then decide ACCEPT, REJECT or NEEDS_REVIEW and explain briefly. Be critical, "
+            f"but use REJECT only when the content is clearly unusable.")
     msgs = [{"role": "system", "content": SYSTEM}, {"role": "user", "content": user}]
     err = None
     for attempt in range(2):
@@ -117,16 +120,28 @@ def model_review(llm, transcript: str, meta: dict, det: dict) -> dict:
     return {"decision": "NEEDS_REVIEW", "scores": None, "reasoning": f"model review unavailable ({err})", "ok": False}
 
 
-def decide(det: dict, review: dict | None) -> tuple[str, list[str]]:
-    reasons = []
+CORE = ("hook", "context", "interest", "ending")
+
+
+def decide(det: dict, review: dict | None, qc_cfg: dict | None = None, metadata_grounded: bool = True) -> tuple[str, list[str]]:
+    """Hard failure -> REJECT. A model REJECT is final only if its own scores back it up (at least `reject_min_low`
+    core scores <= `reject_score_max`); otherwise the clip goes to NEEDS_REVIEW with the model's concerns, because a
+    small local model's verdict alone is not reliable enough to discard a clip."""
+    qc_cfg = qc_cfg or {}
+    low_max, low_n = qc_cfg.get("reject_score_max", 3), qc_cfg.get("reject_min_low", 2)
     if det["hard"]:
         return "REJECT", det["hard"]
-    if review and review["decision"] == "REJECT":
-        return "REJECT", ["model review: " + review["reasoning"]]
     flags = list(det["soft"])
     if review:
-        if review["decision"] == "NEEDS_REVIEW":
+        sc = review["scores"] or {}
+        core = [sc[k] for k in CORE if k in sc]
+        lows = sum(1 for v in core if v <= low_max)
+        if review["decision"] == "REJECT":
+            if lows >= low_n:
+                return "REJECT", [f"model review (scores {sc}): " + review["reasoning"]]
+            flags.append("model leaned towards rejecting but its scores were not low enough to be sure: " + review["reasoning"])
+        elif review["decision"] == "NEEDS_REVIEW":
             flags.append("model review: " + review["reasoning"])
-        elif review["scores"] and min(review["scores"].values()) <= 3:
+        elif core and min(core) <= low_max:
             flags.append("model accepted but gave a very low score: " + review["reasoning"])
-    return ("NEEDS_REVIEW", flags) if flags else ("ACCEPT", reasons)
+    return ("NEEDS_REVIEW", flags) if flags else ("ACCEPT", [])

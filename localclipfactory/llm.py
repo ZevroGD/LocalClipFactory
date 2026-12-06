@@ -13,8 +13,8 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-from . import tools
-from .errors import LCFError
+from . import proc as _proc, tools
+from .errors import Cancelled, LCFError
 
 log = logging.getLogger("lcf.llm")
 
@@ -47,6 +47,15 @@ def free_ram_mb() -> int | None:
 
 
 class LlamaServer:
+    _ACTIVE: set = set()
+
+    @classmethod
+    def kill_all(cls) -> None:
+        for srv in list(cls._ACTIVE):
+            try:
+                if srv.proc and srv.proc.poll() is None: srv.proc.kill()
+            except OSError: pass
+
     def __init__(self, paths, cfg, model_path: Path):
         self.paths, self.cfg, self.model = paths, cfg, Path(model_path)
         self.proc = None
@@ -70,6 +79,7 @@ class LlamaServer:
         flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
         self.proc = subprocess.Popen(cmd, stdout=self._logf, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
                                      creationflags=flags)
+        LlamaServer._ACTIVE.add(self)
         try:
             self._wait_ready(float(c["startup_timeout_s"]))
         except BaseException:
@@ -80,6 +90,8 @@ class LlamaServer:
     def _wait_ready(self, timeout: float) -> None:
         deadline = time.time() + timeout
         while time.time() < deadline:
+            if _proc.cancelled():
+                raise Cancelled("Cancelled.")
             if self.proc.poll() is not None:
                 raise LLMError(f"llama-server exited during startup (code {self.proc.returncode}). "
                                f"See logs/llama-server.log (usually out of memory or an unsupported model file).")
@@ -97,6 +109,8 @@ class LlamaServer:
     def chat(self, messages: list[dict], schema: dict, max_tokens: int | None = None,
              temperature: float | None = None) -> str:
         c = self.cfg["llm"]
+        if _proc.cancelled():
+            raise Cancelled("Cancelled.")
         body = {"messages": messages, "stream": False,
                 "max_tokens": max_tokens or c["max_tokens"],
                 "temperature": c["temperature"] if temperature is None else temperature,
@@ -108,6 +122,8 @@ class LlamaServer:
             with urllib.request.urlopen(req, timeout=float(c["request_timeout_s"])) as r:
                 data = json.loads(r.read())
         except (urllib.error.URLError, TimeoutError, ConnectionError, json.JSONDecodeError) as e:
+            if _proc.cancelled():
+                raise Cancelled("Cancelled.") from e
             raise LLMError(f"LLM request failed: {e}") from e
         try:
             choice = data["choices"][0]
@@ -118,6 +134,7 @@ class LlamaServer:
             raise LLMError("Unexpected response from llama-server.") from e
 
     def __exit__(self, *exc) -> None:
+        LlamaServer._ACTIVE.discard(self)
         if self.proc and self.proc.poll() is None:
             self.proc.terminate()
             try: self.proc.wait(10)

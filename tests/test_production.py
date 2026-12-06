@@ -124,7 +124,18 @@ class QCDecision(unittest.TestCase):
         ok = {"decision": "ACCEPT", "scores": {k: 8 for k in qc.QC_KEYS}, "reasoning": "fine"}
         self.assertEqual(qc.decide(self.det(), ok)[0], "ACCEPT")
         self.assertEqual(qc.decide(self.det(hard=["x"]), ok)[0], "REJECT")
-        self.assertEqual(qc.decide(self.det(), {**ok, "decision": "REJECT"})[0], "REJECT")
+        # a model REJECT alone (scores not low) is not final; it needs corroborating low scores
+        self.assertEqual(qc.decide(self.det(), {**ok, "decision": "REJECT"})[0], "NEEDS_REVIEW")
+        mid = {**ok, "decision": "REJECT", "scores": {k: 5 for k in qc.QC_KEYS}}
+        self.assertEqual(qc.decide(self.det(), mid)[0], "NEEDS_REVIEW")
+        low = {**ok, "decision": "REJECT", "scores": {**{k: 2 for k in ("hook", "context")}, "interest": 6, "ending": 6,
+                                                       "metadata_relevance": 9}}
+        self.assertEqual(qc.decide(self.det(), low)[0], "REJECT")
+        one_low = {**low, "scores": {**low["scores"], "context": 8}}
+        self.assertEqual(qc.decide(self.det(), one_low)[0], "NEEDS_REVIEW")
+        # metadata relevance is not a core score: a low value there cannot cause a rejection
+        meta_low = {**ok, "decision": "REJECT", "scores": {**ok["scores"], "metadata_relevance": 0}}
+        self.assertEqual(qc.decide(self.det(), meta_low)[0], "NEEDS_REVIEW")
         self.assertEqual(qc.decide(self.det(soft=["quiet"]), ok)[0], "NEEDS_REVIEW")
         self.assertEqual(qc.decide(self.det(), {**ok, "decision": "NEEDS_REVIEW"})[0], "NEEDS_REVIEW")
         low = {**ok, "scores": {**ok["scores"], "ending": 2}}
@@ -141,7 +152,7 @@ class QCDecision(unittest.TestCase):
 
 def meta_reply(): return json.dumps(Metadata().reply and {"title": "Sentence about the topic", "summary": "Sentence about the topic.",
                                                            "hashtags": ["topic"], "pinned_comment": ""})
-def qc_reply(decision="ACCEPT"): return json.dumps({"decision": decision, "scores": {k: 8 for k in qc.QC_KEYS}, "reasoning": "Looks fine."})
+def qc_reply(decision="ACCEPT", score=8): return json.dumps({"decision": decision, "scores": {k: score for k in qc.QC_KEYS}, "reasoning": "Looks fine."})
 
 
 @unittest.skipUnless(shutil.which("ffmpeg") and os.name != "nt", "needs ffmpeg and POSIX shebang")
@@ -178,7 +189,7 @@ class ProduceEndToEnd(unittest.TestCase):
                 "title": "Sentence about the topic", "hook": "h", "reason": "r", "scores": {}, "model_score": 70,
                 "final_score": 70, "penalties": [], "status": "selected", "rank": 1,
                 "transcript": " ".join(s["text"] for s in t[:3])}
-        (work / "candidates.json").write_text(json.dumps({"candidates": [cand]}))
+        (work / "candidates.json").write_text(json.dumps({"schema": 2, "candidates": [cand]}))
         self.db.set_artifact(vid, "candidates", self.paths.rel(work / "candidates.json"))
         return pl, vid
 
@@ -225,9 +236,24 @@ class ProduceEndToEnd(unittest.TestCase):
 
     def test_model_can_reject(self):
         pl, vid = self.video()
-        self.replies(meta_reply(), qc_reply("REJECT"))
+        self.replies(meta_reply(), qc_reply("REJECT", 2))
         res = pl.produce(vid, width=720, say=lambda *_: None)
         self.assertEqual(res[0]["decision"], "REJECT")
+
+    def test_weak_model_reject_goes_to_review(self):
+        pl, vid = self.video()
+        self.replies(meta_reply(), qc_reply("REJECT", 5))
+        res = pl.produce(vid, width=720, say=lambda *_: None)
+        self.assertEqual(res[0]["decision"], "NEEDS_REVIEW")
+        self.assertIn("not low enough", " ".join(res[0]["qc"]["reasons"]))
+
+    def test_old_candidates_file_is_refused(self):
+        pl, vid = self.video()
+        f = self.paths.video_work_dir(vid) / "candidates.json"
+        d = json.loads(f.read_text()); d["schema"] = 1; f.write_text(json.dumps(d))
+        from localclipfactory.errors import LCFError
+        with self.assertRaisesRegex(LCFError, "older version"):
+            pl.produce(vid, width=720, say=lambda *_: None)
 
     def test_layouts_and_unknown_layout(self):
         pl, vid = self.video()

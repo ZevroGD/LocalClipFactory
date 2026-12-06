@@ -216,7 +216,11 @@ class Pipeline:
         for need in ("candidates", "transcript", "source"):
             if need not in arts or not self.paths.abs(arts[need]).exists():
                 raise LCFError(f"{vid} has no {need}. Run `highlights {vid}` first." if need != "source" else f"{vid}: source missing.")
-        cands = json.loads(self.paths.abs(arts["candidates"]).read_text("utf-8"))["candidates"]
+        cdata = json.loads(self.paths.abs(arts["candidates"]).read_text("utf-8"))
+        if cdata.get("schema") != 2:
+            raise LCFError(f"{vid}: candidates.json comes from an older version of the clip finder. "
+                           f"Run `highlights {vid}` again before `produce`.")
+        cands = cdata["candidates"]
         if clip_ids:
             chosen = [c for c in cands if c["id"] in clip_ids]
             missing = set(clip_ids) - {c["id"] for c in chosen}
@@ -322,7 +326,7 @@ class Pipeline:
                     det = qcm.deterministic(self.paths, cfg, r["mp4"], st["end"] - st["ss"], st.get("caption_stats"), c,
                                             st.get("word_conf"), md_)
                     review = qcm.model_review(llm, c["transcript"], md_, det) if llm and not det["hard"] else None
-                    decision, reasons = qcm.decide(det, review)
+                    decision, reasons = qcm.decide(det, review, cfg["qc"], md_.get("grounded", True))
                     qcdata = {"decision": decision, "reasons": reasons, "deterministic": det, "model_review": review,
                               "note": "Scores are estimated quality, not predicted views; AI judgements are not objective."}
                     qpath.write_text(json.dumps(qcdata, ensure_ascii=False, indent=1), encoding="utf-8")

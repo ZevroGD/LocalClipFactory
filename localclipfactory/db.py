@@ -35,6 +35,15 @@ CREATE TABLE IF NOT EXISTS clips(
   updated REAL NOT NULL,
   PRIMARY KEY(video_id, cand_id)
 );
+CREATE TABLE IF NOT EXISTS feedback(
+  video_id TEXT NOT NULL REFERENCES videos(id),
+  cand_id TEXT NOT NULL,
+  kind TEXT NOT NULL,             -- candidate | clip
+  verdict TEXT NOT NULL,          -- good | bad | maybe   (for clips, good = approved)
+  note TEXT, snapshot TEXT,       -- snapshot = JSON of the features at rating time (training data)
+  created REAL NOT NULL,
+  PRIMARY KEY(video_id, cand_id, kind)
+);
 CREATE TABLE IF NOT EXISTS artifacts(
   video_id TEXT NOT NULL REFERENCES videos(id),
   kind TEXT NOT NULL,             -- source | audio | proxy | metadata | transcript | candidates
@@ -46,16 +55,16 @@ SCHEMA_VERSION = "1"
 
 
 class DB:
-    def __init__(self, path):
+    def __init__(self, path, recover=True):
         self.conn = sqlite3.connect(str(path), timeout=30)
         self.conn.row_factory = sqlite3.Row
         self.conn.execute("PRAGMA journal_mode=WAL")
         self.conn.execute("PRAGMA foreign_keys=ON")
         self.conn.executescript(SCHEMA)
         self.conn.execute("INSERT OR IGNORE INTO meta VALUES('schema_version', ?)", (SCHEMA_VERSION,))
-        # Crash recovery: anything left 'running' by a dead process is retried.
-        self.conn.execute("UPDATE stages SET status='failed', error='interrupted' WHERE status='running'")
-        self.conn.execute("UPDATE videos SET status='failed', error='interrupted' WHERE status='processing'")
+        if recover:   # crash recovery: anything left 'running' by a dead process is retried (once, at program start)
+            self.conn.execute("UPDATE stages SET status='failed', error='interrupted' WHERE status='running'")
+            self.conn.execute("UPDATE videos SET status='failed', error='interrupted' WHERE status='processing'")
         self.conn.commit()
 
     @contextmanager
@@ -137,3 +146,18 @@ class DB:
 
     def list_clips(self, vid):
         return self.conn.execute("SELECT * FROM clips WHERE video_id=? ORDER BY updated", (vid,)).fetchall()
+
+    # feedback (human labels, later used to improve clip selection)
+    def set_feedback(self, vid, cid, kind, verdict, note, snapshot: dict):
+        import json
+        with self.tx() as c:
+            c.execute("INSERT OR REPLACE INTO feedback VALUES(?,?,?,?,?,?,?)",
+                      (vid, cid, kind, verdict, note or "", json.dumps(snapshot, ensure_ascii=False), time.time()))
+
+    def clear_feedback(self, vid, cid, kind):
+        with self.tx() as c:
+            c.execute("DELETE FROM feedback WHERE video_id=? AND cand_id=? AND kind=?", (vid, cid, kind))
+
+    def list_feedback(self, vid):
+        return self.conn.execute("SELECT video_id,cand_id,kind,verdict,note,created FROM feedback WHERE video_id=?",
+                                 (vid,)).fetchall()

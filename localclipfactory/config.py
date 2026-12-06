@@ -60,7 +60,8 @@ DEFAULTS = {
         "text_color": None, "highlight_color": None, "outline_color": None,
     },
     "metadata": {"add_shorts_tag": True, "max_hashtags": 5, "title_max": 100},
-    "qc": {"enabled": True, "min_word_confidence": 0.5},
+    "qc": {"enabled": True, "min_word_confidence": 0.5,
+           "reject_score_max": 3, "reject_min_low": 2},   # a model REJECT needs >= reject_min_low core scores <= reject_score_max
     "highlights": {
         "min_s": 20,
         "max_s": 60,

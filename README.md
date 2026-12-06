@@ -3,7 +3,24 @@
 Portable, local AI tool that turns long videos into captioned vertical Shorts. No subscriptions or paid APIs.
 Only process videos you own or have permission to repurpose.
 
-See `docs/ARCHITECTURE.md` for the plan. Current status: **Milestone 4 (clip production) + reworked highlight detection (scan / generate / evaluate)**.
+See `docs/ARCHITECTURE.md` for the plan. Current status: **Milestone 4 (clip production) + reworked highlight detection + local GUI**.
+
+## Graphical interface
+
+```
+launch.bat            :: (or: launch.bat gui) opens the app in an Edge app window / your browser
+```
+
+Everything below can be done from the GUI: add a URL or local file, analyse it (transcribe + find clips), preview
+candidates against the source video, tick the ones to produce, watch the vertical clips with their title, description,
+QC verdict and reasons, and approve / reject them. Models and tools can be installed from the *Models & tools* page and
+the main thresholds changed on *Settings*. Jobs run one at a time and can be cancelled.
+
+It is a small local web server on 127.0.0.1 only (random one-time token, no external assets). Keep the console
+window open while using it; *Quit* stops it.
+
+Your thumbs up/down on candidates and Approve/Reject on clips are stored (with a snapshot of the features the AI saw)
+in the `feedback` table. They are the training data for the planned clip-picker improvement.
 
 ## Run (dev mode, Windows)
 

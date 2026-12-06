@@ -1,0 +1,202 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>LocalClip Factory</title>
+<style>
+:root{--bg:#f6f7f9;--panel:#fff;--text:#1c2330;--muted:#667085;--line:#e3e6eb;--accent:#4f46e5;--accent-t:#fff;--good:#15803d;--bad:#b91c1c;--warn:#b45309;--chip:#eef0f4}
+@media(prefers-color-scheme:dark){:root{--bg:#12151c;--panel:#1b2029;--text:#e6e9ef;--muted:#98a2b3;--line:#2b3240;--accent:#818cf8;--accent-t:#10131a;--good:#4ade80;--bad:#f87171;--warn:#fbbf24;--chip:#262d3a}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:14px/1.45 system-ui,Segoe UI,sans-serif}
+header{display:flex;gap:6px;align-items:center;padding:10px 18px;background:var(--panel);border-bottom:1px solid var(--line);position:sticky;top:0;z-index:5}
+header h1{font-size:16px;margin:0 14px 0 0}header a{padding:6px 10px;border-radius:8px;color:var(--muted);text-decoration:none;cursor:pointer}
+header a.on{background:var(--chip);color:var(--text)}header .sp{flex:1}
+a{color:var(--accent)}
+main{max-width:1100px;margin:0 auto;padding:18px 18px 150px}
+h2{font-size:18px;margin:4px 0 12px}h3{font-size:15px;margin:18px 0 8px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:14px;margin:10px 0}
+.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}.grow{flex:1;min-width:0}
+input[type=text],select,input[type=number]{background:var(--bg);color:var(--text);border:1px solid var(--line);border-radius:8px;padding:8px 10px;font:inherit}
+input[type=text]{width:100%}
+button{background:var(--chip);color:var(--text);border:1px solid var(--line);border-radius:8px;padding:7px 12px;font:inherit;cursor:pointer}
+button:hover{border-color:var(--accent)}button.p{background:var(--accent);color:var(--accent-t);border-color:var(--accent)}
+button:disabled{opacity:.5;cursor:default}button.on-good{background:var(--good);color:#fff;border-color:var(--good)}button.on-bad{background:var(--bad);color:#fff;border-color:var(--bad)}
+.muted{color:var(--muted)}.small{font-size:12px}
+.badge{display:inline-block;padding:1px 8px;border-radius:99px;font-size:12px;background:var(--chip);white-space:nowrap}
+.b-selected,.b-ACCEPT,.b-ready,.b-done{background:color-mix(in srgb,var(--good) 22%,transparent);color:var(--good)}
+.b-rejected,.b-REJECT,.b-failed,.b-dropped{background:color-mix(in srgb,var(--bad) 20%,transparent);color:var(--bad)}
+.b-borderline,.b-NEEDS_REVIEW,.b-reserve,.b-processing,.b-running{background:color-mix(in srgb,var(--warn) 22%,transparent);color:var(--warn)}
+table{width:100%;border-collapse:collapse}td,th{padding:8px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}th{color:var(--muted);font-weight:500;font-size:12px}
+tr.click{cursor:pointer}tr.click:hover{background:var(--chip)}
+.tabs{display:flex;gap:4px;border-bottom:1px solid var(--line);margin:14px 0}.tabs a{padding:8px 14px;cursor:pointer;color:var(--muted);border-bottom:2px solid transparent}
+.tabs a.on{color:var(--text);border-color:var(--accent)}
+video{max-width:100%;border-radius:8px;background:#000}video.v{max-height:520px}
+pre{background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:10px;overflow:auto;max-height:320px;font-size:12px;white-space:pre-wrap}
+textarea{width:100%;min-height:110px;background:var(--bg);color:var(--text);border:1px solid var(--line);border-radius:8px;padding:8px;font:inherit}
+.bar{height:8px;background:var(--chip);border-radius:99px;overflow:hidden}.bar>i{display:block;height:100%;background:var(--accent);width:0;transition:width .4s}
+#jobs{position:fixed;left:0;right:0;bottom:0;background:var(--panel);border-top:1px solid var(--line);padding:10px 18px;z-index:6}
+#jobs .in{max-width:1100px;margin:0 auto}.chip{display:inline-block;background:var(--chip);border-radius:6px;padding:1px 7px;margin:0 4px 4px 0;font-size:12px}
+.banner{border-left:4px solid var(--warn);background:color-mix(in srgb,var(--warn) 12%,var(--panel))}
+dialog{border:1px solid var(--line);border-radius:12px;background:var(--panel);color:var(--text);max-width:520px}dialog::backdrop{background:#0008}
+.cols{display:grid;grid-template-columns:minmax(0,1fr) 270px;gap:14px}@media(max-width:800px){.cols{grid-template-columns:1fr}}
+.score{font-weight:600}.ul{margin:6px 0 0 18px;padding:0}
+</style></head><body>
+<header><h1>LocalClip Factory</h1><a data-r="" onclick="go('')">Videos</a><a data-r="models" onclick="go('models')">Models &amp; tools</a>
+<a data-r="settings" onclick="go('settings')">Settings</a><a data-r="log" onclick="go('log')">Log</a><span class="sp"></span>
+<button onclick="quit()">Quit</button></header>
+<main id="view"></main>
+<div id="jobs"><div class="in" id="jobsin"></div></div>
+<dialog id="dlg"></dialog>
+<script>
+"use strict";
+const $=s=>document.querySelector(s);
+const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const fmt=t=>{t=Math.max(0,Math.round(t||0));const h=Math.floor(t/3600),m=Math.floor(t%3600/60),s=t%60;return(h?h+":"+String(m).padStart(2,"0"):m)+":"+String(s).padStart(2,"0")};
+let S=null,D=null,tab="cand",filter="promising",sel=new Set(),openIds=new Set(),lastJobSig="",tx=null;
+async function api(method,url,body){
+  const r=await fetch(url,{method,headers:body?{"Content-Type":"application/json"}:{},body:body?JSON.stringify(body):undefined});
+  let j={};try{j=await r.json()}catch(e){}
+  if(!r.ok){const e=new Error(j.error||("HTTP "+r.status));e.data=j;e.status=r.status;throw e}return j}
+function toast(msg){alert(msg)}
+function route(){return(location.hash.replace(/^#\/?/,"")||"").split("/")}
+function go(r){location.hash="#/"+r}
+function badge(s,extra){return `<span class="badge b-${esc(s)}">${esc(extra||s)}</span>`}
+async function refresh(){S=await api("GET","/api/state");drawJobs();
+  const sig=S.jobs.map(j=>j.id+j.status).join();if(sig!==lastJobSig){const first=lastJobSig==="";lastJobSig=sig;if(!first)await draw(true)}
+  else if(route()[0]===""&&!S.jobs.some(j=>j.status==="running")){}}
+async function draw(soft){
+  if(!S)S=await api("GET","/api/state");
+  document.querySelectorAll("header a").forEach(a=>a.classList.toggle("on",a.dataset.r===route()[0]||(a.dataset.r===""&&route()[0]==="video")));
+  const r=route();
+  if(r[0]==="models")return viewModels();if(r[0]==="settings")return viewSettings();if(r[0]==="log")return viewLog();
+  if(r[0]==="video")return viewVideo(r[1],soft);return viewHome()}
+window.addEventListener("hashchange",()=>draw());
+/* ---------- jobs bar ---------- */
+function drawJobs(){const js=S.jobs,run=js.find(j=>j.status==="running"),q=js.filter(j=>j.status==="queued").length,last=js[0];
+  let h="";
+  if(run){h=`<div class="row"><b class="grow">${esc(run.title)}</b><span class="muted small">${q?q+" queued":""}</span><button onclick="cancel(${run.id})">Cancel</button></div>
+  <div class="bar" style="margin:6px 0"><i style="width:${Math.round(run.progress*100)}%"></i></div><div class="small muted">${esc(run.label)} ${Math.round(run.progress*100)}% ${esc((run.log.slice(-1)[0])||"")}</div>`}
+  else if(last){h=`<div class="row"><span class="grow small">${badge(last.status)} ${esc(last.title)} ${last.error?`<span style="color:var(--bad)">${esc(last.error)}</span>`:""}</span>
+  <button class="small" onclick="showJobs()">History</button></div>`}
+  else h=`<span class="muted small">No jobs yet. Add a video to begin.</span>`;
+  $("#jobsin").innerHTML=h}
+async function cancel(id){await api("POST",`/api/jobs/${id}/cancel`,{});refresh()}
+function showJobs(){const d=$("#dlg");d.innerHTML=`<h3>Recent jobs</h3>`+S.jobs.map(j=>`<div class="card"><div class="row">${badge(j.status)}<b class="grow">${esc(j.title)}</b></div>${j.error?`<div style="color:var(--bad)">${esc(j.error)}</div>`:""}${j.log.length?`<pre>${esc(j.log.join("\n"))}</pre>`:""}</div>`).join("")+`<button onclick="this.closest('dialog').close()">Close</button>`;d.showModal()}
+/* ---------- home ---------- */
+function viewHome(){
+  const tl=S.tools,missing=Object.entries(tl).filter(([k,v])=>!v).map(([k])=>k);
+  const mm=S.models.filter(m=>(m.key===S.settings["whisper.model"]||m.key===S.settings["llm.model"])&&!m.installed);
+  let h=`<h2>Videos</h2>`;
+  if(missing.length)h+=`<div class="card banner"><b>Missing tools:</b> ${esc(missing.join(", "))}. <button class="p" onclick="installTools()">Install tools</button></div>`;
+  if(mm.length)h+=`<div class="card banner"><b>Models not downloaded yet:</b> ${mm.map(m=>esc(m.key)+" (~"+m.approx_mb+" MiB)").join(", ")}. They download automatically when needed, or on the <a href="#/models">Models page</a>.</div>`;
+  h+=`<div class="card"><div class="row"><input type="text" id="target" class="grow" placeholder="Video URL (only videos you may repurpose) or full path of a local file">
+  <label class="small"><input type="checkbox" id="analyse" checked> analyse after adding</label><button class="p" onclick="addVideo()">Add</button></div></div>`;
+  if(!S.videos.length)h+=`<p class="muted">Nothing here yet.</p>`;
+  else h+=`<div class="card"><table><tr><th>Video</th><th>Status</th><th>Length</th><th>Clips</th><th></th></tr>`+S.videos.map(v=>`<tr class="click" onclick="go('video/${esc(v.id)}')"><td><b>${esc(v.title||v.id)}</b><div class="small muted">${esc(v.channel||"")} ${esc(v.id)}</div>${v.error?`<div class="small" style="color:var(--bad)">${esc(v.error)}</div>`:""}</td>
+  <td>${badge(v.status)}<div class="small muted">${Object.entries(v.stages).map(([k,s])=>`${esc(k)}${s==="done"?" ✓":s==="failed"?" ✗":" …"}`).join(" · ")}</div></td><td>${v.duration?fmt(v.duration):""}</td><td>${v.selected} selected<br>${v.clips} produced</td><td class="muted">Open ›</td></tr>`).join("")+`</table></div>`;
+  const keep=$("#target")?.value;$("#view").innerHTML=h;if(keep)$("#target").value=keep}
+async function addVideo(){const target=$("#target").value.trim();if(!target)return toast("Enter a URL or file path.");
+  try{await withModels(ok=>api("POST","/api/videos",{target,analyse:$("#analyse").checked,models_ok:ok}));$("#target").value="";refresh()}catch(e){if(e.message)toast(e.message)}}
+async function withModels(fn){try{return await fn(false)}catch(e){
+  if(e.status===409&&e.data?.missing_models){const mm=e.data.missing_models;
+    const ok=await confirmDlg("Download models?",`<p>These models are needed and not installed yet:</p><ul>${mm.map(m=>`<li><b>${esc(m.key)}</b> (~${m.approx_mb} MiB, ${esc(m.license)})${m.note?`<br><span style="color:var(--warn)">${esc(m.note)}</span>`:""}</li>`).join("")}</ul><p class="muted small">They are downloaded once, verified, and stored in the models folder.</p>`);
+    if(!ok)throw new Error("");for(const m of mm)await api("POST",`/api/models/${m.key}/download`,{});return await fn(true)}throw e}}
+function confirmDlg(title,html){return new Promise(res=>{const d=$("#dlg");d.innerHTML=`<h3>${esc(title)}</h3>${html}<div class="row"><button id="no">Cancel</button><button class="p" id="yes">Continue</button></div>`;
+  d.showModal();$("#yes").onclick=()=>{d.close();res(true)};$("#no").onclick=()=>{d.close();res(false)};d.onclose=()=>res(false)})}
+async function installTools(){await api("POST","/api/tools/install",{});refresh()}
+/* ---------- video detail ---------- */
+async function viewVideo(id,soft){
+  try{D=await api("GET","/api/videos/"+id)}catch(e){$("#view").innerHTML=`<p>${esc(e.message)}</p>`;return}
+  const v=D.video,cands=D.candidates,promising=cands.filter(c=>["selected","reserve","borderline"].includes(c.status));
+  if(!soft&&!sel.size)promising.filter(c=>c.status==="selected").forEach(c=>sel.add(c.id));
+  let h=`<div class="row"><a onclick="go('')" style="cursor:pointer" class="muted">‹ Videos</a></div><h2>${esc(v.title||v.id)} ${badge(v.status)}</h2>
+  <div class="row small muted"><span>${esc(v.id)}</span><span>${v.duration?fmt(v.duration):""}</span>${v.error?`<span style="color:var(--bad)">${esc(v.error)}</span>`:""}</div>
+  <div class="row" style="margin:10px 0"><button class="p" onclick="analyse('${esc(v.id)}',false)">Analyse (transcribe + find clips)</button><button onclick="analyse('${esc(v.id)}',true)">Force full re-analysis</button></div>
+  <div class="tabs"><a class="${tab==="cand"?"on":""}" onclick="setTab('cand')">Candidates (${cands.length})</a><a class="${tab==="clips"?"on":""}" onclick="setTab('clips')">Produced clips (${D.clips.length})</a><a class="${tab==="tx"?"on":""}" onclick="setTab('tx')">Transcript</a></div>`;
+  $("#view").innerHTML=h+`<div id="tabbody"></div>`;await drawTab()}
+function setTab(t){tab=t;viewVideo(route()[1],true)}
+async function analyse(id,force){try{await withModels(ok=>api("POST",`/api/videos/${id}/analyse`,{force,models_ok:ok}));refresh()}catch(e){if(e.message)toast(e.message)}}
+async function drawTab(){const b=$("#tabbody");
+  if(tab==="cand")b.innerHTML=candHtml();else if(tab==="clips")b.innerHTML=clipsHtml();
+  else{if(!tx||tx.id!==route()[1]){try{tx={id:route()[1],...await api("GET",`/api/videos/${route()[1]}/transcript`)}}catch(e){b.innerHTML=`<p class="muted">${esc(e.message)}</p>`;return}}
+    b.innerHTML=`<p class="muted small">Model ${esc(tx.model)}, detected language ${esc(tx.language)}. Whisper may hallucinate text on music or silence.</p><div class="card">`+tx.segments.map(s=>`<div><span class="muted small">${fmt(s.start)}</span> ${esc(s.text)}</div>`).join("")+`</div>`}}
+function fb(kind,id){return D.feedback[kind+":"+id]?.verdict}
+function candHtml(){const cs=D.candidates;if(!cs.length)return `<p class="muted">No candidates yet. Click “Analyse”. (An empty result after analysis means nothing in the video looked clip-worthy.)</p>`;
+  const f=filter,show=cs.filter(c=>f==="all"||(f==="promising"&&["selected","reserve","borderline"].includes(c.status))||(f==="rejected"&&["rejected","dropped"].includes(c.status)));
+  const nsel=cs.filter(c=>sel.has(c.id)).length;
+  let h=`<div class="row"><select onchange="filter=this.value;drawTab()"><option value="promising" ${f==="promising"?"selected":""}>Promising (${cs.filter(c=>["selected","reserve","borderline"].includes(c.status)).length})</option><option value="rejected" ${f==="rejected"?"selected":""}>Rejected (${cs.filter(c=>["rejected","dropped"].includes(c.status)).length})</option><option value="all" ${f==="all"?"selected":""}>All (${cs.length})</option></select>
+  <span class="muted small grow">Rate candidates with 👍/👎: your ratings are saved to teach the clip picker later.</span></div>`;
+  if(!cs.some(c=>c.status==="selected"))h+=`<div class="card banner">No clip cleared the quality bar. That is a valid result. You can still tick a borderline one and produce it.</div>`;
+  h+=show.map(candCard).join("")||`<p class="muted">Nothing in this filter.</p>`;
+  h+=`<div class="card"><div class="row"><b class="grow">Produce ${nsel} selected clip(s)</b>
+  <select id="o-layout"><option value="">layout: ${esc(S.settings["render.layout"])}</option><option>blur_fit</option><option>center_crop</option></select>
+  <select id="o-preset"><option value="">captions: ${esc(S.settings["captions.preset"])}</option><option>classic</option><option>bold</option><option>boxed</option><option>karaoke</option></select>
+  <select id="o-res"><option value="">size: ${S.settings["render.resolution"]===720?"720p":"1080p"}</option><option value="720">720x1280 (faster)</option><option value="1080">1080x1920</option></select>
+  <button class="p" ${nsel?"":"disabled"} onclick="produce()">Produce</button></div></div>`;return h}
+function candCard(c){const e=c.evaluation,open=openIds.has(c.id),can=c.status!=="rejected"||false;
+  const v=fb("candidate",c.id),m=c.moment||{};
+  return `<div class="card"><div class="row">${can?`<input type="checkbox" ${sel.has(c.id)?"checked":""} onchange="tog('${c.id}',this.checked)">`:`<span style="width:14px"></span>`}
+  ${badge(c.status,(c.rank?"#"+c.rank+" ":"")+c.status)}<b>${fmt(c.start)}–${fmt(c.end)}</b><span class="muted">${Math.round(c.duration)}s</span>
+  <span class="score">${c.model_score==null?"":"score "+c.final_score}</span><span class="chip">${esc((m.kind||"").replace(/_/g," "))}</span><span class="grow"></span>
+  <button class="${v==="good"?"on-good":""}" onclick="rate('candidate','${c.id}','good')">👍</button><button class="${v==="bad"?"on-bad":""}" onclick="rate('candidate','${c.id}','bad')">👎</button></div>
+  ${c.title?`<div style="margin-top:6px"><b>${esc(c.title)}</b></div>`:""}${c.reason&&c.status!=="rejected"?`<div class="muted">Payoff: ${esc(c.reason)}</div>`:""}
+  ${c.reject_reason?`<div class="small" style="color:var(--${c.status==="borderline"?"warn":"bad"})">${esc(c.reject_reason)}</div>`:""}
+  ${(c.penalties||[]).map(p=>`<div class="small muted">−${p.points}: ${esc(p.why)}</div>`).join("")}
+  <div class="row" style="margin-top:8px"><button class="small" onclick="toggle('${c.id}')">${open?"Hide":"Preview & details"}</button></div>
+  ${open?`<div style="margin-top:8px">${D.source_url?`<video class="v" controls preload="metadata" src="${esc(D.source_url)}#t=${c.start},${c.end}"></video>`:`<span class="muted">Source video not available.</span>`}
+  <h3>Transcript</h3><div class="small">${esc(c.transcript)}</div>${e?`<h3>Evaluation</h3><pre>${esc(JSON.stringify(e,null,1))}</pre>`:""}</div>`:""}</div>`}
+function toggle(id){openIds.has(id)?openIds.delete(id):openIds.add(id);drawTab()}
+function tog(id,on){on?sel.add(id):sel.delete(id);drawTab()}
+async function rate(kind,id,verdict){const cur=fb(kind,id);const vd=cur===verdict?"clear":verdict;
+  try{await api("POST","/api/feedback",{video_id:route()[1],cand_id:id,kind,verdict:vd});
+  if(vd==="clear")delete D.feedback[kind+":"+id];else D.feedback[kind+":"+id]={verdict:vd};drawTab()}catch(e){toast(e.message)}}
+async function produce(){const o={clips:[...sel],layout:$("#o-layout").value,preset:$("#o-preset").value,res:+$("#o-res").value||null};
+  try{await withModels(ok=>api("POST",`/api/videos/${route()[1]}/produce`,{...o,models_ok:ok}));setTimeout(refresh,300)}catch(e){if(e.message)toast(e.message)}}
+function clipsHtml(){if(!D.clips.length)return `<p class="muted">Nothing produced yet. Tick candidates and press “Produce”.</p>`;
+  return D.clips.map(c=>{const m=c.metadata||{},q=c.qc||{},v=fb("clip",c.id),reasons=q.reasons||[],det=q.deterministic||{};
+  return `<div class="card"><div class="cols"><div><div class="row"><h3 style="margin:0" class="grow">${esc(c.title||m.title)}</h3>${badge(c.decision||"QC skipped")}</div>
+  ${reasons.map(r=>`<div class="small" style="color:var(--${c.decision==="REJECT"?"bad":"warn"})">• ${esc(r)}</div>`).join("")}
+  ${(m.flags||[]).map(r=>`<div class="small" style="color:var(--warn)">! ${esc(r)}</div>`).join("")}
+  <h3>Description</h3><textarea readonly id="d-${c.id}">${esc(m.description||"")}</textarea>
+  ${m.pinned_comment?`<div class="small muted">Pinned comment idea: ${esc(m.pinned_comment)}</div>`:""}
+  <div class="row" style="margin-top:8px"><button onclick="copyText('d-${c.id}')">Copy description</button><a href="/media/${esc(route()[1])}/${c.id}/clip.mp4" download>MP4</a><a href="/media/${esc(route()[1])}/${c.id}/captions.srt" target="_blank">SRT</a><a href="/media/${esc(route()[1])}/${c.id}/captions.ass" target="_blank">ASS</a><span class="grow"></span>
+  <button class="${v==="good"?"on-good":""}" onclick="rate('clip','${c.id}','good')">Approve</button><button class="${v==="bad"?"on-bad":""}" onclick="rate('clip','${c.id}','bad')">Reject</button></div>
+  ${q.model_review?`<details><summary class="small muted">QC details</summary><pre>${esc(JSON.stringify({model_review:q.model_review,audio:det.audio,hard:det.hard,soft:det.soft},null,1))}</pre></details>`:""}
+  <div class="small muted" style="margin-top:6px">QC results are suggestions; AI scores are not objective. Folder: ${esc(c.path.replace(/\/clip\.mp4$/,""))}</div></div>
+  <div><video class="v" controls preload="metadata" src="/media/${esc(route()[1])}/${c.id}/clip.mp4"></video></div></div></div>`}).join("")}
+function copyText(id){const t=$("#"+id);t.select();navigator.clipboard?.writeText(t.value).catch(()=>document.execCommand("copy"))}
+/* ---------- models / tools ---------- */
+function viewModels(){const tl=S.tools;
+  let h=`<h2>Models &amp; tools</h2><div class="card"><div class="row"><h3 class="grow" style="margin:0">Tools</h3><button class="p" onclick="installTools()">Install / update tools</button></div><table>`+
+  Object.entries(tl).map(([k,v])=>`<tr><td><b>${esc(k)}</b></td><td>${v?badge("done","found"):badge("failed","missing")}</td><td class="small muted">${esc(v||"")}</td></tr>`).join("")+`</table></div>
+  <div class="card"><h3 style="margin-top:0">Models</h3><table><tr><th>Model</th><th>Type</th><th>Licence</th><th>Size</th><th></th></tr>`+
+  S.models.map(m=>`<tr><td><b>${esc(m.key)}</b><div class="small muted">${esc(m.description)}</div>${m.note?`<div class="small" style="color:var(--warn)">${esc(m.note)}</div>`:""}</td><td>${esc(m.kind)}</td><td>${esc(m.license)}</td>
+  <td>${m.installed?Math.round(m.size/1048576)+" MiB":"~"+m.approx_mb+" MiB"}</td><td>${m.installed?`<button onclick="delModel('${esc(m.key)}')">Delete</button>`:`<button class="p" onclick="dlModel('${esc(m.key)}')">Download</button>`}</td></tr>`).join("")+`</table></div>`;
+  $("#view").innerHTML=h}
+async function dlModel(k){try{await api("POST",`/api/models/${k}/download`,{});refresh()}catch(e){toast(e.message)}}
+async function delModel(k){if(!confirm("Delete model "+k+"?"))return;try{await api("DELETE","/api/models/"+k);await refresh();draw()}catch(e){toast(e.message)}}
+/* ---------- settings ---------- */
+function viewSettings(){const s=S.settings,R=S.registry,opt=(vals,cur)=>vals.map(v=>`<option ${String(v)===String(cur)?"selected":""}>${esc(v)}</option>`).join("");
+  const num=(k,lo,hi)=>`<input type="number" data-k="${k}" min="${lo}" max="${hi}" value="${s[k]}" style="width:90px">`;
+  const row=(label,ctl,help)=>`<tr><td>${label}${help?`<div class="small muted">${help}</div>`:""}</td><td>${ctl}</td></tr>`;
+  $("#view").innerHTML=`<h2>Settings</h2><div class="card"><table>
+  ${row("Transcription model",`<select data-k="whisper.model">${opt(Object.keys(R).filter(k=>R[k].kind==="whisper"),s["whisper.model"])}</select>`,"tiny is fastest, base is more accurate")}
+  ${row("Language",`<input type="text" data-k="whisper.language" value="${esc(s["whisper.language"])}" style="width:90px">`,"auto, or a code such as en, de, it")}
+  ${row("Clip-finding / metadata model",`<select data-k="llm.model">${opt(Object.keys(R).filter(k=>R[k].kind==="llm"),s["llm.model"])}</select>`,"qwen2.5-3b judges better but is non-commercial only")}
+  ${row("Maximum clips to select",num("highlights.final_count",1,20),"Fewer may be selected if few are good")}
+  ${row("Quality bar (0-100)",num("highlights.min_score",0,100),"Higher = stricter, fewer clips")}
+  ${row("Minimum payoff / hook / standalone score",num("highlights.min_payoff",0,10)+" "+num("highlights.min_hook",0,10)+" "+num("highlights.min_standalone",0,10))}
+  ${row("Clip length (seconds)",num("highlights.min_s",5,120)+" to "+num("highlights.max_s",10,180))}
+  ${row("Evaluations per video",num("highlights.max_evaluations",1,100),"Each takes ~20-40 s on a laptop CPU")}
+  ${row("Layout",`<select data-k="render.layout">${opt(["auto","blur_fit","center_crop"],s["render.layout"])}</select>`)}
+  ${row("Resolution",`<select data-k="render.resolution">${opt([1080,720],s["render.resolution"])}</select>`,"720 renders faster")}
+  ${row("Caption style",`<select data-k="captions.preset">${opt(["classic","bold","boxed","karaoke"],s["captions.preset"])}</select>`)}
+  ${row("Quality-control review",`<input type="checkbox" data-k="qc.enabled" ${s["qc.enabled"]?"checked":""}>`)}
+  ${row("Add #Shorts to descriptions",`<input type="checkbox" data-k="metadata.add_shorts_tag" ${s["metadata.add_shorts_tag"]?"checked":""}>`)}
+  </table><div class="row" style="margin-top:12px"><button class="p" onclick="saveSettings()">Save</button><span id="smsg" class="muted small"></span></div></div>
+  <p class="muted small">Folder: ${esc(S.root)}. More options are in config.json.</p>`}
+async function saveSettings(){const body={};document.querySelectorAll("[data-k]").forEach(el=>{const k=el.dataset.k;let v=el.type==="checkbox"?el.checked:el.type==="number"?+el.value:el.value;
+  if(k==="render.resolution")v=+v;body[k]=v});
+  try{await api("PUT","/api/config",body);$("#smsg").textContent="Saved.";await refresh()}catch(e){$("#smsg").textContent=e.message;$("#smsg").style.color="var(--bad)"}}
+/* ---------- log ---------- */
+async function viewLog(){const j=await api("GET","/api/log");$("#view").innerHTML=`<h2>Log</h2><div class="row"><button onclick="draw()">Refresh</button><span class="muted small">logs/lcf.log (last 200 lines)</span></div><pre style="max-height:70vh">${esc(j.text||"(empty)")}</pre>`}
+async function quit(){if(!confirm("Stop LocalClip Factory? Running jobs are cancelled."))return;try{await api("POST","/api/shutdown",{})}catch(e){}document.body.innerHTML="<main><h2>Stopped.</h2><p>You can close this window.</p></main>"}
+refresh().then(draw);setInterval(()=>refresh().catch(()=>{}),1500);
+</script></body></html>

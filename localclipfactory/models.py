@@ -14,7 +14,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Optional
 
-from .errors import LCFError
+from . import proc as _proc
+from .errors import Cancelled, LCFError
 
 
 class ModelError(LCFError): pass
@@ -159,6 +160,8 @@ class ModelManager:
                 with open(part, "ab" if have else "wb") as f:
                     done = have
                     while chunk := r.read(1 << 20):
+                        if _proc.cancelled():
+                            raise Cancelled("Cancelled.")
                         f.write(chunk)
                         done += len(chunk)
                         if progress and total:

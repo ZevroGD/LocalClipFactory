@@ -145,3 +145,18 @@ boilerplate reasons and several weak clips. Changes:
   planned feedback system (your approve/reject decisions can be matched to these features).
 - Limits: a 1.5B model is still a weak judge; thresholds are untuned guesses until tested on real videos. Expect
   to adjust `min_score`/`min_payoff` after looking at a few runs, or use `--model qwen2.5-3b`.
+
+## GUI
+
+- `localclipfactory/gui/`: stdlib `http.server` on 127.0.0.1 (random port fallback), single-file front end (no CDN, no
+  build step; works with the embeddable Python, which has no Tk). Opens as an Edge `--app=` window on Windows.
+- Security: per-run random token delivered once in the URL and stored as an HttpOnly SameSite=Strict cookie; Host and
+  Origin checks; JSON-only POST bodies; strict id regexes and a file allow-list for media (no path traversal); all
+  dynamic text is HTML-escaped on the page (transcripts are untrusted input).
+- Jobs: one worker thread runs jobs strictly one at a time; cancelling kills the running child processes and the
+  llama-server. Model downloads are explicit (size and licence note are shown, then queued ahead of the analysis job).
+- Feedback: `feedback` table (video, candidate/clip, verdict, note, JSON snapshot of the features at rating time).
+- QC policy change (found on a real run where all 5 clips were rejected): a model REJECT is now final only if at least
+  two of its core scores are <= 3; otherwise the clip becomes NEEDS_REVIEW with the model's concerns. The model is told
+  not to judge audio or caption speed and is not asked to judge a fallback title. `produce` refuses a candidates.json
+  written by the old clip finder (schema 1).
