@@ -100,16 +100,30 @@ def cmd_highlights(a, ctx) -> int:
     cands = res["candidates"]
     sp = res["speech"]
     print(f"\nAnalysed in {time.time() - t0:.0f}s with {res['model']}: {sp['speech_units']} speech lines "
-          f"({sp['speech_seconds']:.0f}s), {len(cands)} candidates. Scores = estimated content quality, not views.")
-    for c in cands:
+          f"({sp['speech_seconds']:.0f}s), {len(res['moments'])} moments found, {len(cands)} candidate clips, "
+          f"{res['evaluated']} evaluated.")
+    sel = [c for c in cands if c["status"] in ("selected", "reserve")]
+    if not res["selected"]:
+        print("\n  No clip cleared the quality bar. That is a valid result: better none than weak clips.")
+        print("  Closest misses are listed below; produce one anyway with `produce <id> --clip <clip id>`.")
+    shown = [c for c in cands if c["status"] in ("selected", "reserve", "borderline")]
+    for c in shown:
         tag = f"#{c['rank']} {c['status']}" if c.get("rank") else c["status"]
-        print(f"\n  {tag:<12} {c['start']:8.1f}-{c['end']:<8.1f} {c['duration']:4.0f}s  score {c['final_score']:5.1f}  {c['title']}")
-        if c["status"] in ("rejected", "dropped"):
-            print(f"      rejected: {c['reject_reason']}")
-        else:
-            print(f"      why: {c['reason']}")
-            for p_ in c["penalties"]:
-                print(f"      -{p_['points']}: {p_['why']}")
+        print(f"\n  {tag:<14} {c['id']}  {c['start']:8.1f}-{c['end']:<8.1f} {c['duration']:4.0f}s  "
+              f"score {c['final_score']:5.1f}  [{c['moment']['kind']}]")
+        print(f"      what: {c['title']}")
+        print(f"      payoff: {c['reason']}")
+        for p_ in c["penalties"]:
+            print(f"      -{p_['points']}: {p_['why']}")
+        if c["status"] == "borderline":
+            print(f"      below the bar: {c['reject_reason']}")
+    rej = [c for c in cands if c["status"] in ("rejected", "dropped")]
+    if rej:
+        from collections import Counter
+        why = Counter((c["reject_reason"] or "?").split(";")[0][:60] for c in rej)
+        print(f"\n  {len(rej)} candidates rejected, most common reasons:")
+        for k_, n_ in why.most_common(5):
+            print(f"      {n_:3d} x {k_}")
     bad = [w for w in res["windows"] if "error" in w]
     if bad:
         print(f"\n  note: {len(bad)} of {len(res['windows'])} transcript windows produced no usable output (see logs).")

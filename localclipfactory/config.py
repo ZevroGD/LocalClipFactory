@@ -64,10 +64,15 @@ DEFAULTS = {
     "highlights": {
         "min_s": 20,
         "max_s": 60,
-        "final_count": 5,
-        "target_candidates": 15,      # goal; the real number depends on how much usable speech there is
-        "max_clips_per_window": 4,
-        "window_chars": 4500,         # transcript characters per LLM request (fits a 4k context)
+        "preferred_s": 35,            # candidate ranges aim for this length
+        "final_count": 5,             # maximum number of clips to select; fewer is fine
+        "max_moments_per_window": 5,  # pass 1: moments the model may point at per transcript window
+        "moment_merge_s": 20,         # moments closer than this are merged
+        "variants_per_moment": 2,     # pass 2: candidate ranges built per moment
+        "max_evaluations": 24,        # pass 3: LLM evaluations per video (each takes ~20-40 s on the target CPU)
+        "min_score": 60,              # survivors must reach this (0-100); within 10 below = "borderline"
+        "min_payoff": 6, "min_hook": 5, "min_standalone": 6,
+        "window_chars": 4500,         # transcript characters per scan request (fits a 4k context)
         "window_overlap_units": 3,
         "min_speech_s": 30,           # refuse to analyse videos with less speech than this
         "max_internal_gap_s": 8.0,    # hard reject: longer silence inside a clip

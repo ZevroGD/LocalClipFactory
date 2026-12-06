@@ -229,7 +229,7 @@ class Pipeline:
             chosen = [c for c in cands if c["status"] == "selected"]
             if count: chosen = chosen[:count]
         if not chosen:
-            raise LCFError("No selected clips. Lower the strictness or run `highlights` on a video with more speech.")
+            raise LCFError("No clip cleared the quality bar, so nothing is selected. Pick one manually with --clip <id> (see `highlights`), or lower highlights.min_score in config.json.")
         src = self.paths.abs(arts["source"])
         tpath = self.paths.abs(arts["transcript"])
         transcript = json.loads(tpath.read_text("utf-8"))

@@ -129,3 +129,19 @@ Fine-tuning a model on this laptop is not realistic. Practical options, in order
 2. Record your approve/reject decisions per clip (Milestone 5 `review`) and use them as few-shot examples in the prompt.
 3. Train a small local re-ranker (logistic regression) on those decisions using features we already store
    (speech ratio, pauses, duration, model scores, caption speed, confidence). Needs roughly 50+ labelled clips.
+
+## Highlight detection v2 (scan / generate / evaluate)
+
+Motivation: a real 20-minute run showed that asking a 1.5B model for clips in every window produced uniform 7-9 scores,
+boilerplate reasons and several weak clips. Changes:
+- The model no longer *invents clip ranges*; it only points at moments (recall-oriented, zero allowed).
+- Candidate ranges are built deterministically around moments (natural boundaries, duration limits, hard checks first),
+  so the LLM budget is spent only on plausible clips (`highlights.max_evaluations`, strongest moments first).
+- Each candidate gets its own evaluation call with a strict rubric (reasoning fields first, scores after). Verifiable
+  claims are verified: payoff line in the second half, payoff text grounded in the transcript, hook line in the first
+  lines, score thresholds. A model that says KEEP but fails a gate is overruled.
+- "Borderline" = failed only on score thresholds and within 10 points of `min_score`. Nothing selected is allowed.
+- `candidates.json` (schema 2) keeps moments, raw evaluations and gate results: this is the training signal for the
+  planned feedback system (your approve/reject decisions can be matched to these features).
+- Limits: a 1.5B model is still a weak judge; thresholds are untuned guesses until tested on real videos. Expect
+  to adjust `min_score`/`min_payoff` after looking at a few runs, or use `--model qwen2.5-3b`.

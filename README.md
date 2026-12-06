@@ -3,7 +3,7 @@
 Portable, local AI tool that turns long videos into captioned vertical Shorts. No subscriptions or paid APIs.
 Only process videos you own or have permission to repurpose.
 
-See `docs/ARCHITECTURE.md` for the plan. Current status: **Milestone 4 (clip production: vertical render, captions, metadata, QC)**.
+See `docs/ARCHITECTURE.md` for the plan. Current status: **Milestone 4 (clip production) + reworked highlight detection (scan / generate / evaluate)**.
 
 ## Run (dev mode, Windows)
 
@@ -41,10 +41,22 @@ launch.bat models                        :: now lists LLMs too (default qwen2.5-
 launch.bat highlights <id|URL|file> [--model qwen2.5-3b] [--count 5]
 ```
 
-Needs a transcript (it runs `transcribe` first if missing). The model is started as a local server on 127.0.0.1 for the
-run and stopped afterwards. Results: `processing/<id>/candidates.json` and the `candidates` table, including rejected
-and dropped candidates with reasons. Scores are estimated content quality, not predicted views.
-`qwen2.5-3b` is better but is under a research / non-commercial licence.
+Needs a transcript (it runs `transcribe` first if missing). Three separate passes:
+
+1. **Scan** - the model points at *moments* (a transcript line and a kind: joke, reveal, story climax, ...). Finding
+   nothing in a stretch is normal; it is no longer forced to propose clips everywhere.
+2. **Generate** - plain code builds a few candidate clips around each moment, starting and ending on natural sentence
+   boundaries, within your min/max duration, and drops anything with long silences or too little speech.
+3. **Evaluate** - every candidate is judged on its own by the model against a strict rubric: is there a clear
+   payoff, does it work alone, is there a hook? The verdict is then verified in code (the payoff line must exist,
+   sit in the second half of the clip and be supported by the transcript; scores must reach `min_payoff`,
+   `min_hook`, `min_standalone` and the total `min_score`).
+
+Survivors are ranked, overlaps removed, and at most `final_count` are selected. **If nothing clears the bar, nothing is
+selected** (and `produce` says so); near misses are listed as `borderline` and can still be produced with `--clip`.
+Results: `processing/<id>/candidates.json` (moments, raw verdicts, gate results, rejection reasons) and the
+`candidates` table. Scores are estimated content quality, not predicted views.
+`qwen2.5-3b` judges better than the default 1.5B but is under a research / non-commercial licence.
 
 ### Clip production (Milestone 4)
 
