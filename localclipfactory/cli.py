@@ -134,13 +134,13 @@ def cmd_models(a, ctx) -> int:
         get_spec(a.key or "")
         print("Deleted." if mm.delete(a.key) else "Not installed.")
     upd = mm.check_updates() if a.action == "check" else {}
-    print(f"{'model':<9}{'kind':<9}{'state':<12}{'size':>10}  licence  {'updates' if upd else ''}")
+    print(f"{'model':<14}{'kind':<9}{'state':<12}{'size':>10}  licence  {'updates' if upd else ''}")
     for r in mm.table():
         size = f"{r['size'] / 1048576:.0f} MiB" if r["size"] else f"~{r['approx_mb']} MiB"
         state = "installed" if r["installed"] else "-"
         default = cfg["whisper"]["model"] if r["kind"] == "whisper" else cfg["llm"]["model"]
         mark = (" (default)" if r["key"] == default else "") + (f"  ! {r['note']}" if r["note"] else "")
-        print(f"{r['key']:<9}{r['kind']:<9}{state:<12}{size:>10}  {r['license']:<8} {upd.get(r['key'], '')}{mark}")
+        print(f"{r['key']:<14}{r['kind']:<9}{state:<12}{size:>10}  {r['license']:<8} {upd.get(r['key'], '')}{mark}")
     return 0
 
 
