@@ -3,7 +3,7 @@
 Portable, local AI tool that turns long videos into captioned vertical Shorts. No subscriptions or paid APIs.
 Only process videos you own or have permission to repurpose.
 
-See `docs/ARCHITECTURE.md` for the plan. Current status: **Milestone 3 (highlight detection with a local LLM)**.
+See `docs/ARCHITECTURE.md` for the plan. Current status: **Milestone 4 (clip production: vertical render, captions, metadata, QC)**.
 
 ## Run (dev mode, Windows)
 
@@ -45,5 +45,23 @@ Needs a transcript (it runs `transcribe` first if missing). The model is started
 run and stopped afterwards. Results: `processing/<id>/candidates.json` and the `candidates` table, including rejected
 and dropped candidates with reasons. Scores are estimated content quality, not predicted views.
 `qwen2.5-3b` is better but is under a research / non-commercial licence.
+
+### Clip production (Milestone 4)
+
+```
+launch.bat produce <video id> [--clip c1a2b3c4] [--count 3] [--layout blur_fit|center_crop|auto]
+                              [--preset classic|bold|boxed|karaoke] [--res 720] [--no-qc]
+launch.bat clips <video id>        :: list produced clips with QC decisions
+```
+
+For each selected candidate: `exports/<video id>/<clip id>/` gets `clip.mp4` (9:16, H.264/AAC, loudness-normalised),
+`captions.ass`, `captions.srt`, `metadata.json` (title, description, hashtags, pinned comment), `qc.json` (all
+measurements, scores and reasoning) and `clip.json` (fingerprints). Rendering runs first (FFmpeg only); then the LLM is
+loaded once for metadata and the QC review of all clips. Unchanged stages are skipped on re-runs.
+
+Titles and hashtags are checked against the transcript; if the model invents content, the clip falls back to a plain
+title and is flagged. QC decisions are ACCEPT / NEEDS_REVIEW / REJECT. They are suggestions, not publish approval.
+Captions are plain white/yellow text with an outline; set `captions.font` in `config.json` (default Arial) and put extra
+fonts in a folder referenced by `captions.fonts_dir`. Subject-/face-aware cropping is **not** implemented yet.
 
 Tests: `python -m unittest discover -s tests -v` (needs ffmpeg).

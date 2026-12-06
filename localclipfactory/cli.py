@@ -117,6 +117,46 @@ def cmd_highlights(a, ctx) -> int:
     return 0
 
 
+def cmd_produce(a, ctx) -> int:
+    paths, cfg, db = ctx
+    vid = _resolve_video(a.target, paths, cfg, db, _bar)
+    t0 = time.time()
+    res = Pipeline(paths, cfg, db, _bar).produce(vid, a.clip, a.count, a.layout, a.preset, a.res, a.no_qc, a.force,
+                                                 confirm=_confirm)
+    print(f"\nProduced {len(res)} clip(s) in {time.time() - t0:.0f}s")
+    _print_clips(res)
+    return 0
+
+
+def _print_clips(res) -> None:
+    for r in res:
+        print(f"\n  {r['id']}  {r['decision'] or 'QC skipped':<13} {r['title']}")
+        print(f"      {r['path']}")
+        qc = r.get("qc") or {}
+        for why in qc.get("reasons", []):
+            print(f"      - {why}")
+        for f in r["meta"].get("flags", []):
+            print(f"      ! {f}")
+    print("\nDecisions are suggestions: review every clip before publishing.")
+
+
+def cmd_clips(a, ctx) -> int:
+    import json as _json
+    paths, cfg, db = ctx
+    if not db.get_video(a.target):
+        raise LCFError(f"Unknown video id '{a.target}'. See `videos`.")
+    rows = db.list_clips(a.target)
+    if not rows:
+        print("No produced clips yet. Run `produce`.")
+    res = []
+    for r in rows:
+        d = _json.loads(r["data"])
+        res.append({"id": r["cand_id"], "decision": r["decision"], "title": r["title"], "path": r["path"],
+                    "qc": d.get("qc"), "meta": d.get("metadata") or {"flags": []}})
+    _print_clips(res) if res else None
+    return 0
+
+
 def _confirm(spec, size) -> bool:
     if not sys.stdin.isatty():
         return True
@@ -164,6 +204,19 @@ def build_parser() -> argparse.ArgumentParser:
     h.add_argument("--count", type=int, help="how many clips to mark as selected")
     h.add_argument("--force", action="store_true")
     h.set_defaults(fn=cmd_highlights)
+    pr = sub.add_parser("produce", help="render selected candidates as vertical captioned MP4s + metadata + QC")
+    pr.add_argument("target", help="video id (after `highlights`)")
+    pr.add_argument("--clip", action="append", help="candidate id to produce (repeatable); default: selected clips")
+    pr.add_argument("--count", type=int, help="only the first N selected clips")
+    pr.add_argument("--layout", choices=["auto", "blur_fit", "center_crop"])
+    pr.add_argument("--preset", choices=["classic", "bold", "boxed", "karaoke"], help="caption style")
+    pr.add_argument("--res", type=int, choices=[720, 1080], help="720 = 720x1280 (faster), 1080 = 1080x1920")
+    pr.add_argument("--no-qc", action="store_true")
+    pr.add_argument("--force", action="store_true")
+    pr.set_defaults(fn=cmd_produce)
+    cl = sub.add_parser("clips", help="list produced clips with QC decisions")
+    cl.add_argument("target", help="video id")
+    cl.set_defaults(fn=cmd_clips)
     m = sub.add_parser("models", help="list / download / delete / check models")
     m.add_argument("action", nargs="?", choices=["list", "download", "delete", "check"], default="list")
     m.add_argument("key", nargs="?", help="model key for download/delete")

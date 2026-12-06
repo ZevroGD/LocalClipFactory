@@ -7,7 +7,7 @@ import shutil
 from pathlib import Path
 from typing import Callable, Optional
 
-from . import downloader, highlights as hl, media, transcribe as tr
+from . import captions as cap, downloader, highlights as hl, media, metadata as md, qc as qcm, render as rd, transcribe as tr
 from .llm import LlamaServer
 from .models import ModelManager
 from .errors import LCFError, VideoUnavailable
@@ -197,3 +197,143 @@ class Pipeline:
         self.db.set_artifact(vid, "candidates", self.paths.rel(out))
         self.db.stage_finish(vid, "highlights")
         return result
+
+    # ---- Milestone 4: clip production ----------------------------------
+    def produce(self, vid: str, clip_ids=None, count=None, layout=None, preset=None, width=None,
+                skip_qc=False, force=False, say=print, confirm=None) -> list[dict]:
+        """Render selected candidates to vertical captioned MP4s, then generate metadata and run QC.
+        Phase 1 (FFmpeg only) renders every clip; phase 2 loads the LLM once for metadata + QC of all clips, so a
+        heavy AI model and heavy FFmpeg work never run at the same time. Each stage is skipped if its inputs are
+        unchanged (fingerprints in clip.json)."""
+        import copy
+        cfg = copy.deepcopy(self.cfg)
+        if layout: cfg["render"]["layout"] = layout
+        if preset: cfg["captions"]["preset"] = preset
+        if width:
+            cfg["render"]["width"], cfg["render"]["height"] = (720, 1280) if int(width) == 720 else (1080, 1920)
+        if skip_qc: cfg["qc"]["enabled"] = False
+        arts = self.db.artifacts(vid)
+        for need in ("candidates", "transcript", "source"):
+            if need not in arts or not self.paths.abs(arts[need]).exists():
+                raise LCFError(f"{vid} has no {need}. Run `highlights {vid}` first." if need != "source" else f"{vid}: source missing.")
+        cands = json.loads(self.paths.abs(arts["candidates"]).read_text("utf-8"))["candidates"]
+        if clip_ids:
+            chosen = [c for c in cands if c["id"] in clip_ids]
+            missing = set(clip_ids) - {c["id"] for c in chosen}
+            if missing:
+                raise LCFError(f"Unknown clip id(s): {', '.join(sorted(missing))}. See candidates.json or `highlights`.")
+            bad = [c["id"] for c in chosen if c["status"] == "rejected"]
+            if bad:
+                raise LCFError(f"Clip(s) {', '.join(bad)} failed the highlight checks and cannot be produced.")
+        else:
+            chosen = [c for c in cands if c["status"] == "selected"]
+            if count: chosen = chosen[:count]
+        if not chosen:
+            raise LCFError("No selected clips. Lower the strictness or run `highlights` on a video with more speech.")
+        src = self.paths.abs(arts["source"])
+        tpath = self.paths.abs(arts["transcript"])
+        transcript = json.loads(tpath.read_text("utf-8"))
+        meta = json.loads(self.paths.abs(arts["metadata"]).read_text("utf-8"))
+        video = self.db.get_video(vid)
+        vdur = float(meta["duration"])
+        has_audio = bool(meta.get("audio"))
+        sw, sh = meta["video"]["width"], meta["video"]["height"]
+        rc, cc = cfg["render"], cfg["captions"]
+        style = cap.resolve_style(cc)
+        W, H = int(rc["width"]), int(rc["height"])
+        tsha = hashlib.sha1(tpath.read_bytes()).hexdigest()
+        results = []
+
+        def sha(obj): return hashlib.sha1(json.dumps(obj, sort_keys=True, default=str).encode()).hexdigest()
+
+        # ---- phase 1: render
+        for i, c in enumerate(chosen, 1):
+            d = self.paths.exports / vid / c["id"]
+            d.mkdir(parents=True, exist_ok=True)
+            state_path = d / "clip.json"
+            st = json.loads(state_path.read_text("utf-8")) if state_path.exists() else {}
+            ss = max(0.0, c["start"] - rc["pad_start_s"])
+            end_t = min(vdur, c["end"] + rc["pad_end_s"])
+            rfp = sha([c["start"], c["end"], rc, cc if cc["enabled"] else None, style, tsha, src.stat().st_size, W, H])
+            mp4, ass, srt = d / "clip.mp4", d / "captions.ass", d / "captions.srt"
+            words = cap.gather_words(transcript, c["start"] - 0.05, c["end"] + 0.1) if cc["enabled"] else []
+            # word times in gather_words are relative to its `a`; shift so they are relative to the clip start `ss`
+            shift = (c["start"] - 0.05) - ss
+            for w in words: w["start"] += shift; w["end"] += shift
+            events, cstats = [], None
+            if cc["enabled"]:
+                events = cap.build_events(words, cc, style, W, H, transcript.get("language_detected"))
+                cap.write_ass(events, cc, style, W, H, transcript.get("language_detected"), ass)
+                cap.write_srt(events, srt)
+                cstats = cap.stats(events, cap.effective_max_chars(cc, style, W, H), style, cc, W, H)
+            if not force and st.get("render_fp") == rfp and mp4.exists():
+                say(f"[{i}/{len(chosen)}] {c['id']}: render up to date")
+            else:
+                say(f"[{i}/{len(chosen)}] rendering {c['id']} ({end_t - ss:.0f}s) ...")
+                used = rd.render(self.paths, cfg, src, mp4, ss, end_t - ss, layout, sw, sh,
+                                 ass if cc["enabled"] and events else None, has_audio,
+                                 lambda f: self.progress("render", f))
+                st.update(render_fp=rfp, layout=used, qc_fp=None)
+            st.update(ss=ss, end=end_t, caption_stats=cstats)
+            confs = [w["p"] for w in words if "p" in w]
+            st["word_conf"] = round(sum(confs) / len(confs), 3) if confs else None
+            state_path.write_text(json.dumps(st, indent=1), encoding="utf-8")
+            results.append({"cand": c, "dir": d, "state": st, "mp4": mp4, "state_path": state_path})
+            self.db.save_clip(vid, c["id"], None, self.paths.rel(mp4), c["title"], {"stage": "rendered"})
+
+        # ---- phase 2: metadata + QC with one LLM session
+        need_llm = [r for r in results if force or r["state"].get("meta_fp") is None or
+                    (cfg["qc"]["enabled"] and r["state"].get("qc_fp") is None) or
+                    r["state"].get("meta_model") != self.cfg["llm"]["model"]]
+        ctxmgr = None
+        llm = None
+        try:
+            if need_llm or any(not (r["dir"] / "metadata.json").exists() for r in results):
+                model_key = self.cfg["llm"]["model"]
+                mm = ModelManager(self.paths, self.cfg)
+                mpath = mm.ensure(model_key, say=say, progress=lambda f: self.progress("model", f), confirm=confirm)
+                ctxmgr = LlamaServer(self.paths, self.cfg, mpath)
+                llm = ctxmgr.__enter__()
+            for i, r in enumerate(results, 1):
+                c, d, st = r["cand"], r["dir"], r["state"]
+                model_key = self.cfg["llm"]["model"]
+                mfp = sha([c["transcript"], video["title"], video["channel"], c["title"], c["hook"], cfg["metadata"],
+                           model_key])
+                mpath_ = d / "metadata.json"
+                if not force and st.get("meta_fp") == mfp and mpath_.exists():
+                    md_ = json.loads(mpath_.read_text("utf-8"))
+                else:
+                    say(f"[{i}/{len(results)}] metadata for {c['id']} ...")
+                    ctx = {"source_title": video["title"] or "", "channel": video["channel"], "source_url": video["source"],
+                           "transcript": c["transcript"], "hint": c["title"], "duration": c["duration"],
+                           "start": c["start"], "end": c["end"]}
+                    md_ = md.generate(llm, ctx, cfg["metadata"])
+                    mpath_.write_text(json.dumps(md_, ensure_ascii=False, indent=1), encoding="utf-8")
+                    st.update(meta_fp=mfp, meta_model=model_key, qc_fp=None)
+                r["meta"] = md_
+                qpath = d / "qc.json"
+                qfp = sha([st["render_fp"], mfp, cfg["qc"], model_key])
+                if not cfg["qc"]["enabled"]:
+                    decision, qcdata = None, None
+                elif not force and st.get("qc_fp") == qfp and qpath.exists():
+                    qcdata = json.loads(qpath.read_text("utf-8")); decision = qcdata["decision"]
+                else:
+                    say(f"[{i}/{len(results)}] quality check for {c['id']} ...")
+                    det = qcm.deterministic(self.paths, cfg, r["mp4"], st["end"] - st["ss"], st.get("caption_stats"), c,
+                                            st.get("word_conf"), md_)
+                    review = qcm.model_review(llm, c["transcript"], md_, det) if llm and not det["hard"] else None
+                    decision, reasons = qcm.decide(det, review)
+                    qcdata = {"decision": decision, "reasons": reasons, "deterministic": det, "model_review": review,
+                              "note": "Scores are estimated quality, not predicted views; AI judgements are not objective."}
+                    qpath.write_text(json.dumps(qcdata, ensure_ascii=False, indent=1), encoding="utf-8")
+                    st["qc_fp"] = qfp
+                r["state_path"].write_text(json.dumps(st, indent=1), encoding="utf-8")
+                self.db.save_clip(vid, c["id"], decision, self.paths.rel(r["mp4"]), md_["title"],
+                                  {"metadata": md_, "qc": qcdata, "layout": st.get("layout")})
+                r["decision"], r["qc"] = decision, qcdata
+        finally:
+            if ctxmgr:
+                ctxmgr.__exit__(None, None, None)
+        return [{"id": r["cand"]["id"], "decision": r.get("decision"), "title": r["meta"]["title"],
+                 "path": self.paths.rel(r["mp4"]), "dir": self.paths.rel(r["dir"]), "qc": r.get("qc"),
+                 "meta": r["meta"]} for r in results]

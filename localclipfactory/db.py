@@ -27,6 +27,14 @@ CREATE TABLE IF NOT EXISTS candidates(
   start REAL NOT NULL, end REAL NOT NULL, title TEXT, data TEXT NOT NULL,   -- data = full candidate JSON
   PRIMARY KEY(video_id, cand_id)
 );
+CREATE TABLE IF NOT EXISTS clips(
+  video_id TEXT NOT NULL REFERENCES videos(id),
+  cand_id TEXT NOT NULL,
+  decision TEXT,                  -- ACCEPT | REJECT | NEEDS_REVIEW (QC); NULL until QC ran
+  path TEXT, title TEXT, data TEXT,  -- path relative to app root; data = metadata + QC JSON
+  updated REAL NOT NULL,
+  PRIMARY KEY(video_id, cand_id)
+);
 CREATE TABLE IF NOT EXISTS artifacts(
   video_id TEXT NOT NULL REFERENCES videos(id),
   kind TEXT NOT NULL,             -- source | audio | proxy | metadata | transcript | candidates
@@ -119,3 +127,13 @@ class DB:
     def list_candidates(self, vid):
         return self.conn.execute("SELECT * FROM candidates WHERE video_id=? ORDER BY COALESCE(rank,1e9), final_score DESC",
                                  (vid,)).fetchall()
+
+    # clips
+    def save_clip(self, vid, cid, decision, path, title, data: dict):
+        import json
+        with self.tx() as c:
+            c.execute("INSERT OR REPLACE INTO clips VALUES(?,?,?,?,?,?,?)",
+                      (vid, cid, decision, path, title, json.dumps(data, ensure_ascii=False), time.time()))
+
+    def list_clips(self, vid):
+        return self.conn.execute("SELECT * FROM clips WHERE video_id=? ORDER BY updated", (vid,)).fetchall()

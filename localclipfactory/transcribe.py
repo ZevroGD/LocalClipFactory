@@ -75,7 +75,7 @@ def transcribe(paths, cfg, wav: Path, model_path: Path, model_key: str, out_json
     for attempt in range(int(w["retries"]) + 1):
         with tempfile.TemporaryDirectory(dir=paths.cache, prefix="whisper_") as tmp:
             prefix = Path(tmp) / "out"
-            cmd = [exe, "-m", str(model_path), "-f", str(wav), "-l", w["language"], "-t", str(w["threads"]),
+            cmd = [exe, "-m", str(model_path), "-f", str(wav), "-l", w["language"], "-t", str(w["threads"]), "-bs", str(w.get("beam_size", 1)),
                    "-pp", "-of", str(prefix), "-oj" if not w["word_timestamps"] else "-ojf"]
 
             def on_line(line: str):

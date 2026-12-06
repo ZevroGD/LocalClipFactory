@@ -7,12 +7,12 @@ from typing import Callable, Optional
 log = logging.getLogger("lcf.proc")
 
 
-def run(cmd: list[str], on_line: Optional[Callable[[str], None]] = None) -> tuple[int, list[str]]:
+def run(cmd: list[str], on_line: Optional[Callable[[str], None]] = None, cwd=None) -> tuple[int, list[str]]:
     log.debug("exec: %s", " ".join(f'"{c}"' if " " in c else c for c in cmd))
     flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
     p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                          stdin=subprocess.DEVNULL, text=True, encoding="utf-8",
-                         errors="replace", creationflags=flags)
+                         errors="replace", creationflags=flags, cwd=cwd)
     lines: list[str] = []
     try:
         assert p.stdout

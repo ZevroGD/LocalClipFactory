@@ -22,6 +22,7 @@ DEFAULTS = {
         "model": "base",              # key in models.registry
         "language": "auto",           # "auto" or an ISO code such as "en", "it", "de"
         "threads": 4,                 # physical cores; do not set to 8 on a 4C/8T CPU
+        "beam_size": 1,               # 1 = greedy (much faster on CPU); whisper.cpp's own default is 5 (beam search)
         "word_timestamps": True,
         "retries": 1,
     },
@@ -36,6 +37,30 @@ DEFAULTS = {
         "startup_timeout_s": 240,
         "request_timeout_s": 900,
     },
+    "render": {
+        "width": 1080, "height": 1920,   # 720x1280 renders faster
+        "layout": "auto",                # auto | blur_fit | center_crop  (subject/face-aware crop: not implemented yet)
+        "crop_x": 0.5,                   # center_crop horizontal position, 0 = left edge, 1 = right edge
+        "crf": 20, "preset": "veryfast",
+        "pad_start_s": 0.2, "pad_end_s": 0.35,
+        "audio_bitrate": "192k",
+        "normalize_audio": True, "loudness_target": -14,   # single-pass loudnorm (LUFS)
+        "threads": 4,
+    },
+    "captions": {
+        "enabled": True,
+        "preset": "classic",             # classic | bold | boxed | karaoke
+        "font": "Arial",
+        "fonts_dir": None,               # optional folder (relative to the app root) with extra .ttf/.otf files
+        "size": None,                    # px at 1080x1920 (scaled for other sizes); None = preset default
+        "max_chars": 22, "max_lines": 2,
+        "position_y": 0.74,              # bottom edge of the caption block, as a fraction of the height
+        "safe_margin_x": 0.12,           # left/right margin, fraction of the width (keeps clear of Shorts buttons)
+        "word_highlight": None,          # None = preset default
+        "text_color": None, "highlight_color": None, "outline_color": None,
+    },
+    "metadata": {"add_shorts_tag": True, "max_hashtags": 5, "title_max": 100},
+    "qc": {"enabled": True, "min_word_confidence": 0.5},
     "highlights": {
         "min_s": 20,
         "max_s": 60,

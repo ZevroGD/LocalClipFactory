@@ -35,11 +35,11 @@ def probe(paths, cfg, src: Path) -> dict:
 
 
 def _ffmpeg(paths, cfg, args: list[str], out: Path, duration: float,
-            progress: Optional[Callable[[float], None]]) -> None:
+            progress: Optional[Callable[[float], None]], cwd=None, threads=None) -> None:
     part = out.with_name(out.stem + ".part" + out.suffix)
     part.unlink(missing_ok=True)
     cmd = [tools.find(paths, cfg, "ffmpeg"), "-hide_banner", "-nostdin", "-y",
-           "-threads", str(cfg["preprocess"]["ffmpeg_threads"]), *args,
+           "-threads", str(threads or cfg["preprocess"]["ffmpeg_threads"]), *args,
            "-progress", "pipe:1", "-nostats", str(part)]
 
     def on_line(line: str):
@@ -47,7 +47,7 @@ def _ffmpeg(paths, cfg, args: list[str], out: Path, duration: float,
             try: progress(min(1.0, int(line.split("=")[1]) / 1e6 / duration))
             except ValueError: pass
 
-    code, lines = run(cmd, on_line)
+    code, lines = run(cmd, on_line, cwd=cwd)
     if code != 0 or not part.exists():
         part.unlink(missing_ok=True)
         tail = [l for l in lines if "=" not in l][-4:]
