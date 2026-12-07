@@ -198,5 +198,6 @@ async function saveSettings(){const body={};document.querySelectorAll("[data-k]"
 /* ---------- log ---------- */
 async function viewLog(){const j=await api("GET","/api/log");$("#view").innerHTML=`<h2>Log</h2><div class="row"><button onclick="draw()">Refresh</button><span class="muted small">logs/lcf.log (last 200 lines)</span></div><pre style="max-height:70vh">${esc(j.text||"(empty)")}</pre>`}
 async function quit(){if(!confirm("Stop LocalClip Factory? Running jobs are cancelled."))return;try{await api("POST","/api/shutdown",{})}catch(e){}document.body.innerHTML="<main><h2>Stopped.</h2><p>You can close this window.</p></main>"}
-refresh().then(draw);setInterval(()=>refresh().catch(()=>{}),1500);
+refresh().then(draw);setInterval(()=>{if(!document.hidden)refresh().catch(()=>{})},1500);
+document.addEventListener("visibilitychange",()=>{if(!document.hidden)refresh().catch(()=>{})});
 </script></body></html>

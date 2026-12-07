@@ -70,6 +70,15 @@ class Captions(unittest.TestCase):
         line = [l for l in (d / "k.ass").read_text().splitlines() if l.startswith("Dialogue")][0]
         self.assertIn("{\\k50}(evil)", line); self.assertIn("back/slash", line)
 
+    def test_old_transcripts_with_special_tokens_are_repaired(self):
+        t = {"segments": [{"start": 0, "end": 3, "text": "Hello world [_TT_374]", "words": [
+            {"word": "Hello[_TT_374]", "start": 0.0, "end": 0.5, "p": 0.9}, {"word": "[_TT_653]", "start": 0.5, "end": 0.6, "p": 1},
+            {"word": "world<|en|>", "start": 0.6, "end": 1.2, "p": 0.9}]}]}
+        words = cap.gather_words(t, 0, 3)
+        self.assertEqual([w["word"] for w in words], ["Hello", "world"])
+        t2 = {"segments": [{"start": 0, "end": 3, "text": "No words here [_TT_9]"}]}      # fallback path (no word timing)
+        self.assertEqual([w["word"] for w in cap.gather_words(t2, 0, 3)], ["No", "words", "here"])
+
     def test_cjk_joins_without_spaces(self):
         words = [{"word": "你好", "start": 0, "end": 0.5, "p": 1}, {"word": "世界", "start": 0.5, "end": 1, "p": 1}]
         ev = cap.build_events(words, CC, self.style, 1080, 1920, "zh")

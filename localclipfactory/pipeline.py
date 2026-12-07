@@ -13,6 +13,7 @@ from .models import ModelManager
 from .errors import LCFError, VideoUnavailable
 
 log = logging.getLogger("lcf.pipeline")
+RENDER_VERSION = 2      # bump when rendering/caption logic changes so existing clips are re-rendered
 Progress = Callable[[str, float], None]   # (label, 0..1)
 
 
@@ -258,7 +259,7 @@ class Pipeline:
             st = json.loads(state_path.read_text("utf-8")) if state_path.exists() else {}
             ss = max(0.0, c["start"] - rc["pad_start_s"])
             end_t = min(vdur, c["end"] + rc["pad_end_s"])
-            rfp = sha([c["start"], c["end"], rc, cc if cc["enabled"] else None, style, tsha, src.stat().st_size, W, H])
+            rfp = sha([RENDER_VERSION, c["start"], c["end"], rc, cc if cc["enabled"] else None, style, tsha, src.stat().st_size, W, H])
             mp4, ass, srt = d / "clip.mp4", d / "captions.ass", d / "captions.srt"
             words = cap.gather_words(transcript, c["start"] - 0.05, c["end"] + 0.1) if cc["enabled"] else []
             # word times in gather_words are relative to its `a`; shift so they are relative to the clip start `ss`

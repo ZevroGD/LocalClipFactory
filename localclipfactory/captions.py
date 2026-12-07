@@ -5,6 +5,7 @@ import re
 from typing import Optional
 
 from .highlights import _NONSPEECH
+from .textclean import strip_special
 
 PRESETS = {
     "classic": dict(size=64, text="#FFFFFF", hl="#FFD400", outline="#000000", outline_w=4, shadow=1, box=False, highlight=False),
@@ -32,19 +33,21 @@ def gather_words(transcript: dict, a: float, b: float) -> list[dict]:
     """Words fully inside [a, b] (absolute seconds), skipping non-speech annotations, times relative to a."""
     out = []
     for seg in transcript["segments"]:
-        if seg["end"] <= a - 0.05 or seg["start"] >= b + 0.05 or _NONSPEECH.match(seg["text"].strip() or "."):
+        seg_text = strip_special(seg["text"]).strip()
+        if seg["end"] <= a - 0.05 or seg["start"] >= b + 0.05 or _NONSPEECH.match(seg_text or "."):
             continue
         words = seg.get("words")
         if not words:                                   # no word timing: spread the segment text by length
-            toks = seg["text"].split()
+            toks = seg_text.split()
             total = sum(len(t) for t in toks) or 1
             t, words = seg["start"], []
             for tok in toks:
                 d = (seg["end"] - seg["start"]) * len(tok) / total
                 words.append({"word": tok, "start": t, "end": t + d, "p": 1.0}); t += d
         for w in words:
-            if w["start"] >= a - 0.05 and w["end"] <= b + 0.1:
-                out.append({"word": w["word"], "start": max(0.0, w["start"] - a), "end": max(0.0, min(b, w["end"]) - a),
+            word = strip_special(w["word"]).strip()           # also repairs transcripts written by older versions
+            if word and w["start"] >= a - 0.05 and w["end"] <= b + 0.1:
+                out.append({"word": word, "start": max(0.0, w["start"] - a), "end": max(0.0, min(b, w["end"]) - a),
                             "p": w.get("p", 1.0)})
     return out
 

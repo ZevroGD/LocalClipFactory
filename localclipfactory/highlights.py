@@ -18,6 +18,7 @@ from typing import Callable, Optional
 from .errors import LCFError
 from .llm import LLMError
 from .metadata import content_words, ungrounded
+from .textclean import strip_special
 
 log = logging.getLogger("lcf.highlights")
 
@@ -41,7 +42,7 @@ def clean_segments(segments: list[dict]) -> tuple[list[dict], dict]:
     units, dropped, run = [], 0, 0
     last = None
     for s in segments:
-        text = " ".join(s["text"].split())
+        text = " ".join(strip_special(s["text"]).split())
         if not text or _NONSPEECH.match(text):
             dropped += 1; continue
         run = run + 1 if text.lower() == last else 1

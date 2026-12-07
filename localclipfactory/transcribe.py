@@ -9,6 +9,7 @@ from typing import Callable, Optional
 
 from . import tools
 from .errors import LCFError
+from .textclean import is_special, strip_special
 from .proc import run
 
 
@@ -21,7 +22,7 @@ SCHEMA_VERSION = 1
 def _parse_segments(raw: dict, word_timestamps: bool) -> list[dict]:
     segs = []
     for s in raw.get("transcription", []):
-        text = s.get("text", "").strip()
+        text = strip_special(s.get("text", "")).strip()
         if not text:
             continue
         seg = {"start": s["offsets"]["from"] / 1000.0, "end": s["offsets"]["to"] / 1000.0, "text": text}
@@ -36,8 +37,9 @@ def _words(tokens: list[dict]) -> list[dict]:
     words: list[dict] = []
     for t in tokens:
         text = t.get("text", "")
-        if re.fullmatch(r"\[_.*_\]|<\|.*\|>", text.strip()) or "offsets" not in t:
-            continue                                  # special tokens: [_BEG_], [_TT_123], ...
+        if is_special(text) or "offsets" not in t:
+            continue                                  # special tokens: [_BEG_], [_TT_123], ... (they carry offsets too)
+        text = strip_special(text)
         start, end = t["offsets"]["from"] / 1000.0, t["offsets"]["to"] / 1000.0
         if words and not text.startswith(" "):
             w = words[-1]

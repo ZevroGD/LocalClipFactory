@@ -160,3 +160,14 @@ boilerplate reasons and several weak clips. Changes:
   two of its core scores are <= 3; otherwise the clip becomes NEEDS_REVIEW with the model's concerns. The model is told
   not to judge audio or caption speed and is not asked to judge a fallback title. `produce` refuses a candidates.json
   written by the old clip finder (schema 1).
+
+## Bug fix: `[_TT_374]` in captions
+
+whisper.cpp emits timestamp tokens such as `[_TT_374]` inside each segment's token list (with offsets). The filter that
+dropped special tokens used the pattern `[_..._]`, which matches `[_BEG_]` but not `[_TT_374]` (it ends in a digit, not
+`_`), and the test data gave special tokens no offsets, which hid the problem. Such a token was then glued onto the
+previous word or shown as its own word.
+- `textclean.py` now recognises every `[_..._]` / `<|...|>` token and strips them anywhere in a string.
+- Applied when transcribing, and again when reading words for captions and segments for highlights, so transcripts written
+  by older versions are repaired without re-transcribing.
+- `RENDER_VERSION` is part of the render fingerprint, so `produce` re-renders existing clips once with clean captions.

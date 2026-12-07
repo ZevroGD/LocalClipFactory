@@ -57,10 +57,12 @@ if os.path.exists(counter + ".failfirst") and n == 0:
 assert os.path.exists(get("-m")) and os.path.exists(get("-f"))
 sys.stderr.write("whisper_print_progress_callback: progress =  50%\n")
 def tok(t, a, b, i=1): return {"text": t, "timestamps": {}, "offsets": {"from": a, "to": b}, "id": i, "p": 0.9}
+def sp(t, a, b): return {"text": t, "timestamps": {}, "offsets": {"from": a, "to": b}, "id": 50400, "p": 1.0}   # real special tokens have offsets
 seg1 = {"timestamps": {}, "offsets": {"from": 0, "to": 2500}, "text": " Hello world, ciao è così!",
-        "tokens": [{"text": "[_BEG_]", "id": 50364, "p": 1.0}, tok(" Hel", 0, 400), tok("lo", 400, 800),
-                   tok(" world", 900, 1500), tok(",", 1500, 1550), tok(" ciao", 1600, 1900),
-                   tok(" è", 1900, 2000), tok(" così", 2000, 2400), tok("!", 2400, 2500), {"text": "[_TT_125]", "id": 50489, "p": 1.0}]}
+        "tokens": [sp("[_BEG_]", 0, 0), tok(" Hel", 0, 400), tok("lo", 400, 800), sp("[_TT_374]", 800, 800),
+                   tok(" world", 900, 1500), tok(",", 1500, 1550), sp("[_TT_653]", 1550, 1550), tok(" ciao", 1600, 1900),
+                   tok(" è", 1900, 2000), tok(" così", 2000, 2400), tok("!", 2400, 2500), sp("[_TT_125]", 2500, 2500),
+                   sp("[_EOT_]", 2500, 2500)]}
 seg2 = {"timestamps": {}, "offsets": {"from": 2500, "to": 4000}, "text": "  ", "tokens": []}
 seg3 = {"timestamps": {}, "offsets": {"from": 4000, "to": 61000}, "text": " Second one.", "tokens": [tok(" Second", 4000, 4500), tok(" one", 4500, 5000), tok(".", 5000, 5100)]}
 json.dump({"result": {"language": "it" if get("-l") == "auto" else get("-l")}, "transcription": [seg1, seg2, seg3]},
@@ -156,6 +158,7 @@ class TranscribeTests(Base):
         self.assertEqual((segs[0]["start"], segs[0]["end"]), (0.0, 2.5))
         words = [w["word"] for w in segs[0]["words"]]
         self.assertEqual(words, ["Hello", "world,", "ciao", "è", "così!"])
+        self.assertNotIn("[_", json.dumps(t))                  # no whisper special token anywhere in the transcript
         self.assertEqual(segs[0]["words"][0]["start"], 0.0)
         self.assertEqual(segs[0]["words"][0]["end"], 0.8)
         work = self.paths.video_work_dir(self.vid)
