@@ -7,7 +7,7 @@ import shutil
 from pathlib import Path
 from typing import Callable, Optional
 
-from . import captions as cap, downloader, highlights as hl, media, metadata as md, qc as qcm, render as rd, transcribe as tr
+from . import captions as cap, live, downloader, highlights as hl, media, metadata as md, qc as qcm, render as rd, transcribe as tr
 from .llm import LlamaServer
 from .models import ModelManager
 from .errors import LCFError, VideoUnavailable
@@ -145,6 +145,7 @@ class Pipeline:
                 return cur
         mm = ModelManager(self.paths, self.cfg)
         model_path = mm.ensure(model_key, say=say, progress=lambda f: self.progress("model", f))
+        live.set_task(f"Transcribing the audio with whisper.cpp (model {model_key}); text appears as it is decoded")
         self.db.stage_start(vid, "transcribe")
         try:
             result = tr.transcribe(self.paths, self.cfg, wav, model_path, model_key, out,
@@ -275,6 +276,7 @@ class Pipeline:
                 say(f"[{i}/{len(chosen)}] {c['id']}: render up to date")
             else:
                 say(f"[{i}/{len(chosen)}] rendering {c['id']} ({end_t - ss:.0f}s) ...")
+                live.set_task(f"Rendering clip {c['id']} ({end_t - ss:.0f}s) with FFmpeg")
                 used = rd.render(self.paths, cfg, src, mp4, ss, end_t - ss, layout, sw, sh,
                                  ass if cc["enabled"] and events else None, has_audio,
                                  lambda f: self.progress("render", f))
@@ -309,6 +311,7 @@ class Pipeline:
                     md_ = json.loads(mpath_.read_text("utf-8"))
                 else:
                     say(f"[{i}/{len(results)}] metadata for {c['id']} ...")
+                    live.set_task(f"Writing title, description and hashtags for clip {c['id']}")
                     ctx = {"source_title": video["title"] or "", "channel": video["channel"], "source_url": video["source"],
                            "transcript": c["transcript"], "hint": c["title"], "duration": c["duration"],
                            "start": c["start"], "end": c["end"]}
@@ -324,6 +327,7 @@ class Pipeline:
                     qcdata = json.loads(qpath.read_text("utf-8")); decision = qcdata["decision"]
                 else:
                     say(f"[{i}/{len(results)}] quality check for {c['id']} ...")
+                    live.set_task(f"Quality review of clip {c['id']}")
                     det = qcm.deterministic(self.paths, cfg, r["mp4"], st["end"] - st["ss"], st.get("caption_stats"), c,
                                             st.get("word_conf"), md_)
                     review = qcm.model_review(llm, c["transcript"], md_, det) if llm and not det["hard"] else None
@@ -336,6 +340,7 @@ class Pipeline:
                 self.db.save_clip(vid, c["id"], decision, self.paths.rel(r["mp4"]), md_["title"],
                                   {"metadata": md_, "qc": qcdata, "layout": st.get("layout")})
                 r["decision"], r["qc"] = decision, qcdata
+                live.emit("clip", id=c["id"], decision=decision, title=md_["title"])
         finally:
             if ctxmgr:
                 ctxmgr.__exit__(None, None, None)

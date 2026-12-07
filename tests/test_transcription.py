@@ -56,6 +56,8 @@ if os.path.exists(counter + ".failfirst") and n == 0:
     sys.stderr.write("boom\n"); sys.exit(3)
 assert os.path.exists(get("-m")) and os.path.exists(get("-f"))
 sys.stderr.write("whisper_print_progress_callback: progress =  50%\n")
+print("[00:00:00.000 --> 00:00:02.500]   Hello world, ciao è così![_TT_125]", flush=True)
+print("[00:00:04.000 --> 00:01:01.000]   Second one.", flush=True)
 def tok(t, a, b, i=1): return {"text": t, "timestamps": {}, "offsets": {"from": a, "to": b}, "id": i, "p": 0.9}
 def sp(t, a, b): return {"text": t, "timestamps": {}, "offsets": {"from": a, "to": b}, "id": 50400, "p": 1.0}   # real special tokens have offsets
 seg1 = {"timestamps": {}, "offsets": {"from": 0, "to": 2500}, "text": " Hello world, ciao è così!",
@@ -165,6 +167,20 @@ class TranscribeTests(Base):
         self.assertIn("è così", (work / "transcript.txt").read_text("utf-8"))
         self.assertIn("00:00:00,000 --> 00:00:02,500", (work / "transcript.srt").read_text("utf-8"))
         self.assertIn("transcript", self.db.artifacts(self.vid))
+
+    def test_live_segments_are_published_as_decoded(self):
+        from localclipfactory import live
+        q = live.subscribe(replay=False)
+        try:
+            self.pl.transcribe(self.vid, "tiny", say=lambda *_: None)
+            evs = live.drain(q, 2000)
+        finally:
+            live.unsubscribe(q)
+        segs = [e for e in evs if e["type"] == "segment"]
+        self.assertEqual([(s["start"], s["end"], s["text"]) for s in segs],
+                         [(0.0, 2.5, "Hello world, ciao è così!"), (4.0, 61.0, "Second one.")])
+        self.assertTrue(any(e["type"] == "task" and "Transcribing" in e["label"] for e in evs))
+        self.assertTrue(any(e["type"] == "log" and e["src"] == "whisper-cli" for e in evs))
 
     def test_skip_then_rerun_on_model_change(self):
         self.pl.transcribe(self.vid, "tiny", say=lambda *_: None)

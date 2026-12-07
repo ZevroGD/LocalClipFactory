@@ -15,6 +15,7 @@ import logging
 import re
 from typing import Callable, Optional
 
+from . import live
 from .errors import LCFError
 from .llm import LLMError
 from .metadata import content_words, ungrounded
@@ -324,6 +325,12 @@ def evaluate(llm, units: list[dict], a: int, b: int, hc: dict) -> dict:
     return ev
 
 
+def _summary(c: dict) -> dict:
+    return {"id": c["id"], "start": c["start"], "end": c["end"], "duration": c["duration"], "status": c["status"],
+            "rank": c.get("rank"), "score": c["final_score"], "title": c["title"], "reason": c["reject_reason"],
+            "kind": c["moment"]["kind"]}
+
+
 # ================================================================ selection
 def _words(text: str) -> set:
     return set(re.findall(r"\w+", text.lower()))
@@ -367,6 +374,8 @@ def analyse(segments: list[dict], video_duration: float, has_audio: bool, hc: di
     raw_moments, window_log, failed = [], [], 0
     for w, (lo, hi) in enumerate(windows):
         lines = "\n".join(_line(u) for u in units[lo:hi + 1])
+        live.set_task(f"Scanning the transcript for striking moments (part {w + 1}/{len(windows)}, "
+                      f"{_ts(units[lo]['start'])}-{_ts(units[hi]['end'])})")
         try:
             ms, notes = call_json(llm, scan_messages(lines, hc["max_moments_per_window"]),
                                   scan_schema(hc["max_moments_per_window"], lo, hi),
@@ -379,6 +388,8 @@ def analyse(segments: list[dict], video_duration: float, has_audio: bool, hc: di
         raise HighlightError("The model produced no usable output for any part of the transcript. "
                              "See logs; try --model qwen2.5-3b or --debug.")
     moments = merge_moments(raw_moments, units, hc["moment_merge_s"])
+    live.emit("moments", items=[{"time": units[m["line_id"]]["start"], "kind": m["kind"], "why": m["why"],
+                                 "strength": m["strength"]} for m in moments])
 
     # ---- pass 2: generate candidates around moments (no LLM)
     cands, seen = [], set()
@@ -399,6 +410,9 @@ def analyse(segments: list[dict], video_duration: float, has_audio: bool, hc: di
                 "model_score": None, "final_score": 0.0, "evaluation": None,
                 "status": "rejected" if chk["hard"] else "pending", "reject_reason": "; ".join(chk["hard"]) or None})
 
+    for c in cands:
+        live.emit("candidate", c=_summary(c))
+
     # ---- pass 3: evaluate each surviving candidate separately (budgeted, strongest moments first)
     queue = [c for c in cands if c["status"] == "pending"][:hc["max_evaluations"]]
     for c in cands:
@@ -406,10 +420,13 @@ def analyse(segments: list[dict], video_duration: float, has_audio: bool, hc: di
             c["status"], c["reject_reason"] = "rejected", "not evaluated (evaluation budget reached)"
     for k, c in enumerate(queue):
         a, b = c["unit_range"]
+        live.set_task(f"Judging candidate {k + 1}/{len(queue)} ({_ts(c['start'])}-{_ts(c['end'])}, "
+                      f"{c['moment']['kind'].replace('_', ' ')})")
         try:
             ev = evaluate(llm, units, a, b, hc)
         except (HighlightError, LLMError) as e:
             c["status"], c["reject_reason"] = "rejected", f"evaluation failed: {e}"; log.warning("eval %s: %s", c["id"], e)
+            live.emit("candidate", c=_summary(c))
             prog(0.25 + 0.75 * (k + 1) / len(queue)); continue
         hard, soft = gate(ev, b - a + 1, c["transcript"], hc)
         score = eval_score(ev["scores"])
@@ -427,8 +444,11 @@ def analyse(segments: list[dict], video_duration: float, has_audio: bool, hc: di
             c["reject_reason"] = "; ".join(soft) or f"score {c['final_score']} below {hc['min_score']}"
         else:
             c["status"] = "valid"
+        live.emit("candidate", c=_summary(c))
         prog(0.25 + 0.75 * (k + 1) / len(queue))
     select(cands, hc)
+    for c in cands:
+        live.emit("candidate", c=_summary(c))
     cands.sort(key=lambda c: ({"selected": 0, "reserve": 1, "borderline": 2, "dropped": 3, "rejected": 4}.get(c["status"], 5),
                               c.get("rank") or 10_000, -c["final_score"]))
     n_sel = sum(c["status"] == "selected" for c in cands)

@@ -171,3 +171,20 @@ previous word or shown as its own word.
 - Applied when transcribing, and again when reading words for captions and segments for highlights, so transcripts written
   by older versions are repaired without re-transcribing.
 - `RENDER_VERSION` is part of the render fingerprint, so `produce` re-renders existing clips once with clean captions.
+
+## Desktop GUI and live output
+
+- `ui/app.py` is a Tkinter window (stdlib; ~30-50 MB instead of a browser's few hundred). It talks to `core.App`
+  directly (same code as the web GUI, no HTTP). The browser GUI remains as `gui --web`.
+- `live.py` is an event hub (`console lines`, `segment`, `task`, `llm_start/token/llm_end`, `moments`, `candidate`,
+  `clip`, `job_start/job_end`). Publishers never block; the window drains its queue every 60 ms and batches tokens.
+- Sources: `proc.run` publishes every output line of FFmpeg / whisper-cli / yt-dlp; `transcribe` parses whisper's
+  `[hh:mm:ss.mmm --> ...] text` lines into `segment` events (whisper flushes them as decoded); `LlamaServer.chat`
+  now streams (`stream: true`, SSE) and publishes tokens, with a fallback for servers that answer with plain JSON;
+  `highlights.analyse` publishes moments and every candidate update; `Pipeline` sets task labels.
+- `metrics.py`: system CPU % (GetSystemTimes / /proc/stat), RAM (GlobalMemoryStatusEx / meminfo) and per-process
+  memory (GetProcessMemoryInfo / /proc), summed over this process and its active child processes.
+- Packaging note (Milestone 6): the Windows *embeddable* Python has no Tk. Either copy `tcl/`, `tkinter/`, `_tkinter.pyd`,
+  `tcl86t.dll`, `tk86t.dll` from a full Python install into `runtime/`, or ship the web GUI as the fallback.
+- Tested on Linux under a virtual display (layout checked by screenshots) and with unit tests. Not yet run on Windows:
+  the Windows-specific parts are DPI awareness, the process-memory / CPU ctypes calls, and `os.startfile` for previews.

@@ -198,6 +198,24 @@ class Analyse(unittest.TestCase):
         self.assertEqual(kinds.count("scan"), 1); self.assertEqual(kinds.count("eval"), res["evaluated"])
         self.assertTrue(all(c["status"] != "pending" for c in res["candidates"]))
 
+    def test_live_events_follow_the_passes(self):
+        from localclipfactory import live
+        q = live.subscribe(replay=False)
+        try:
+            res, _ = self.run_(self.model)
+            evs = live.drain(q, 5000)
+        finally:
+            live.unsubscribe(q)
+        tasks = [e["label"] for e in evs if e["type"] == "task"]
+        self.assertTrue(tasks[0].startswith("Scanning the transcript"))
+        self.assertTrue(any(t.startswith("Judging candidate 1/") for t in tasks))
+        self.assertEqual(len([e for e in evs if e["type"] == "moments"]), 1)
+        last = {}
+        for e in evs:
+            if e["type"] == "candidate": last[e["c"]["id"]] = e["c"]            # latest update per candidate wins
+        self.assertEqual({k: v["status"] for k, v in last.items()}, {c["id"]: c["status"] for c in res["candidates"]})
+        self.assertTrue(any(v["status"] == "selected" and v["rank"] == 1 for v in last.values()))
+
     def test_evaluation_prompt_is_isolated_and_numbered(self):
         _, llm = self.run_(self.model)
         kind, msgs, temp = next(c for c in llm.calls if c[0] == "eval")

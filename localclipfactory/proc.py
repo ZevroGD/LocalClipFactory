@@ -5,6 +5,7 @@ import subprocess
 import threading
 from typing import Callable, Optional
 
+from . import live
 from .errors import Cancelled
 
 log = logging.getLogger("lcf.proc")
@@ -25,6 +26,20 @@ def request_cancel() -> None:
 
 
 def clear_cancel() -> None: _CANCEL.clear()
+
+
+def _src(cmd: list[str]) -> str:
+    name = os.path.basename(cmd[0]).lower()
+    if name.endswith(".exe"):
+        name = name[:-4]
+    if name.startswith("python") and "yt_dlp" in cmd:
+        return "yt-dlp"
+    return name
+
+
+def active_children() -> list[tuple[str, int]]:
+    with _LOCK:
+        return [(getattr(p, "_lcf_src", "child"), p.pid) for p in _ACTIVE]
 def cancelled() -> bool: return _CANCEL.is_set()
 
 
@@ -36,6 +51,7 @@ def run(cmd: list[str], on_line: Optional[Callable[[str], None]] = None, cwd=Non
     p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                          stdin=subprocess.DEVNULL, text=True, encoding="utf-8",
                          errors="replace", creationflags=flags, cwd=cwd)
+    p._lcf_src = _src(cmd)
     with _LOCK:
         _ACTIVE.add(p)
     lines: list[str] = []
@@ -45,6 +61,7 @@ def run(cmd: list[str], on_line: Optional[Callable[[str], None]] = None, cwd=Non
             line = raw.rstrip("\r\n")
             lines.append(line)
             log.debug("| %s", line)
+            live.emit("log", src=p._lcf_src, text=line)
             if on_line:
                 on_line(line)
         p.wait()

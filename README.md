@@ -3,24 +3,35 @@
 Portable, local AI tool that turns long videos into captioned vertical Shorts. No subscriptions or paid APIs.
 Only process videos you own or have permission to repurpose.
 
-See `docs/ARCHITECTURE.md` for the plan. Current status: **Milestone 4 (clip production) + reworked highlight detection + local GUI**.
+See `docs/ARCHITECTURE.md` for the plan. Current status: **Milestone 4 (clip production) + reworked highlight detection + desktop GUI with live output**.
 
 ## Graphical interface
 
 ```
-launch.bat            :: (or: launch.bat gui) opens the app in an Edge app window / your browser
+launch.bat            :: opens the desktop window (same as: launch.bat gui)
+launch.bat gui --web  :: the older browser-based version
 ```
 
-Everything below can be done from the GUI: add a URL or local file, analyse it (transcribe + find clips), preview
-candidates against the source video, tick the ones to produce, watch the vertical clips with their title, description,
-QC verdict and reasons, and approve / reject them. Models and tools can be installed from the *Models & tools* page and
-the main thresholds changed on *Settings*. Jobs run one at a time and can be cancelled.
+A native window (Tkinter, part of the standard Python installer; light on memory, no browser involved). Everything can be
+done in it: add a URL or choose a file, analyse, review candidates, produce clips, approve / reject, manage models and
+tools, change settings. Jobs run one at a time and can be cancelled.
 
-It is a small local web server on 127.0.0.1 only (random one-time token, no external assets). Keep the console
-window open while using it; *Quit* stops it.
+The **Live** tab shows what is happening *as it happens*:
 
-Your thumbs up/down on candidates and Approve/Reject on clips are stored (with a snapshot of the features the AI saw)
-in the `feedback` table. They are the training data for the planned clip-picker improvement.
+- **Model output**: the language model's text, token by token, with a heading saying which question it is answering
+  ("Judging candidate 4/12 ...") and its speed in tokens/s.
+- **Live transcript**: whisper's text as each segment is decoded.
+- **Candidates**: each candidate appears when generated, then updates with its verdict and score; final ranks at the end.
+- **Console**: the output of FFmpeg, whisper.cpp and yt-dlp, colour-coded (progress lines are condensed into the
+  status line under the heading).
+- **Status bar**: job progress, CPU %, RAM used, and the memory LocalClip Factory itself uses (with llama-server /
+  ffmpeg shown separately), plus two small history graphs.
+
+Previews: *Preview* cuts a small 480p copy of a candidate from the source and opens it in your default video player.
+Your Good/Bad ratings on candidates and Approve/Reject on clips are stored (with a snapshot of the features the AI saw)
+in the `feedback` table: the training data for improving the clip picker later.
+
+If your Python has no Tkinter (for example the embeddable zip), the command falls back to the browser version.
 
 ## Run (dev mode, Windows)
 

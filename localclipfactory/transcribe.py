@@ -7,7 +7,7 @@ import tempfile
 from pathlib import Path
 from typing import Callable, Optional
 
-from . import tools
+from . import live, tools
 from .errors import LCFError
 from .textclean import is_special, strip_special
 from .proc import run
@@ -17,6 +17,12 @@ class TranscribeError(LCFError): pass
 
 
 SCHEMA_VERSION = 1
+SEGMENT_LINE = re.compile(r"^\[(\d+:\d{2}:\d{2}\.\d{3}) --> (\d+:\d{2}:\d{2}\.\d{3})\]\s*(.*)$")
+
+
+def _hms(t: str) -> float:
+    h, m, s = t.split(":")
+    return int(h) * 3600 + int(m) * 60 + float(s)
 
 
 def _parse_segments(raw: dict, word_timestamps: bool) -> list[dict]:
@@ -84,6 +90,11 @@ def transcribe(paths, cfg, wav: Path, model_path: Path, model_key: str, out_json
                 m = re.search(r"progress\s*=\s*(\d+)%", line)
                 if m and progress:
                     progress(int(m.group(1)) / 100)
+                seg = SEGMENT_LINE.match(line)
+                if seg:                                      # whisper prints each segment as soon as it is decoded
+                    text = strip_special(seg.group(3)).strip()
+                    if text:
+                        live.emit("segment", start=_hms(seg.group(1)), end=_hms(seg.group(2)), text=text)
 
             code, lines = run(cmd, on_line)
             produced = prefix.with_suffix(".json")

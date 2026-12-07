@@ -3,6 +3,7 @@
 The server is started for one analysis run and always terminated afterwards, so the model's RAM is released.
 Output is constrained with a JSON schema (grammar-based sampling) and still validated by the caller.
 """
+import http.client
 import json
 import logging
 import os
@@ -13,7 +14,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-from . import proc as _proc, tools
+from . import live, proc as _proc, tools
 from .errors import Cancelled, LCFError
 
 log = logging.getLogger("lcf.llm")
@@ -108,30 +109,58 @@ class LlamaServer:
 
     def chat(self, messages: list[dict], schema: dict, max_tokens: int | None = None,
              temperature: float | None = None) -> str:
+        """One constrained-JSON completion. Tokens are streamed and published on the live hub as they arrive."""
         c = self.cfg["llm"]
         if _proc.cancelled():
             raise Cancelled("Cancelled.")
-        body = {"messages": messages, "stream": False,
+        body = {"messages": messages, "stream": True,
                 "max_tokens": max_tokens or c["max_tokens"],
                 "temperature": c["temperature"] if temperature is None else temperature,
                 "response_format": {"type": "json_schema",
                                     "json_schema": {"name": "result", "strict": True, "schema": schema}}}
         req = urllib.request.Request(f"http://127.0.0.1:{self.port}/v1/chat/completions",
                                      data=json.dumps(body).encode(), headers={"Content-Type": "application/json"})
+        live.emit("llm_start", label=live.current_task())
+        t0, parts, n_tok, finish, timings = time.time(), [], 0, None, None
         try:
             with urllib.request.urlopen(req, timeout=float(c["request_timeout_s"])) as r:
-                data = json.loads(r.read())
-        except (urllib.error.URLError, TimeoutError, ConnectionError, json.JSONDecodeError) as e:
+                if "event-stream" in (r.headers.get("Content-Type") or ""):
+                    for raw in r:
+                        line = raw.decode("utf-8", "replace").strip()
+                        if not line.startswith("data:"):
+                            continue
+                        data = line[5:].strip()
+                        if data == "[DONE]":
+                            break
+                        try:
+                            obj = json.loads(data)
+                            ch = obj["choices"][0]
+                        except (ValueError, KeyError, IndexError):
+                            continue
+                        delta = (ch.get("delta") or {}).get("content") or ""
+                        if delta:
+                            parts.append(delta); n_tok += 1
+                            live.emit("token", text=delta)
+                        finish = ch.get("finish_reason") or finish
+                        timings = obj.get("timings") or timings
+                    content = "".join(parts)
+                else:                                          # server answered with plain JSON
+                    data = json.loads(r.read())
+                    choice = data["choices"][0]
+                    content, finish = choice["message"]["content"] or "", choice.get("finish_reason")
+                    n_tok = len(content) // 4
+                    live.emit("token", text=content)
+        except (urllib.error.URLError, http.client.HTTPException, OSError, json.JSONDecodeError, KeyError,
+                IndexError, TypeError) as e:
             if _proc.cancelled():
                 raise Cancelled("Cancelled.") from e
             raise LLMError(f"LLM request failed: {e}") from e
-        try:
-            choice = data["choices"][0]
-            if choice.get("finish_reason") == "length":
-                log.warning("LLM output hit max_tokens (likely truncated JSON)")
-            return choice["message"]["content"] or ""
-        except (KeyError, IndexError, TypeError) as e:
-            raise LLMError("Unexpected response from llama-server.") from e
+        secs = max(time.time() - t0, 1e-6)
+        tps = (timings or {}).get("predicted_per_second") or n_tok / secs
+        live.emit("llm_end", tokens=n_tok, seconds=round(secs, 1), tps=round(float(tps), 1), finish=finish)
+        if finish == "length":
+            log.warning("LLM output hit max_tokens (likely truncated JSON)")
+        return content
 
     def __exit__(self, *exc) -> None:
         LlamaServer._ACTIVE.discard(self)

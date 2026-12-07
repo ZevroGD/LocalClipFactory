@@ -173,9 +173,17 @@ def cmd_clips(a, ctx) -> int:
 
 def cmd_gui(a, ctx) -> int:
     import os, subprocess, threading, webbrowser
-    from .gui.server import make_server
     paths, cfg, db = ctx
     db.close()                                    # crash recovery already ran when `db` was opened
+    if not a.web:
+        try:
+            import tkinter  # noqa: F401
+        except ImportError:
+            print("The desktop window needs Tkinter, which this Python does not include. Starting the browser version instead.")
+        else:
+            from .ui.app import run
+            return run(paths)
+    from .gui.server import make_server
     srv, app = make_server(paths, a.port)
     url = f"http://127.0.0.1:{srv.server_address[1]}/?t={app.token}"
     print(f"LocalClip Factory GUI: {url}\n(keep this window open; press Ctrl+C or use Quit in the app to stop)")
@@ -254,7 +262,8 @@ def build_parser() -> argparse.ArgumentParser:
     pr.add_argument("--no-qc", action="store_true")
     pr.add_argument("--force", action="store_true")
     pr.set_defaults(fn=cmd_produce)
-    g = sub.add_parser("gui", help="open the graphical interface in your browser (local only)")
+    g = sub.add_parser("gui", help="open the graphical interface (desktop window; --web for the browser version)")
+    g.add_argument("--web", action="store_true", help="use the local browser version instead of the desktop window")
     g.add_argument("--port", type=int, default=8765)
     g.add_argument("--no-open", action="store_true", help="do not open a window automatically")
     g.set_defaults(fn=cmd_gui)

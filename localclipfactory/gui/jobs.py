@@ -7,7 +7,7 @@ import time
 import traceback
 from typing import Callable
 
-from .. import proc
+from .. import live, proc
 from ..errors import Cancelled, LCFError
 from ..llm import LlamaServer
 
@@ -21,6 +21,7 @@ class Job:
         self.progress, self.label, self.error = 0.0, "", None
         self.log: list[str] = []
         self.video_id = None
+        self.result = None                # e.g. path of a file the UI should open when the job is done
         self.created, self.started, self.finished = time.time(), None, None
         self._stage = (0, 1, "")
 
@@ -41,7 +42,7 @@ class Job:
     def to_dict(self) -> dict:
         return {"id": self.id, "kind": self.kind, "title": self.title, "status": self.status,
                 "progress": round(self.progress, 3), "label": self.label, "error": self.error,
-                "video_id": self.video_id, "log": self.log[-12:], "created": self.created,
+                "video_id": self.video_id, "result": self.result, "log": self.log[-12:], "created": self.created,
                 "started": self.started, "finished": self.finished}
 
 
@@ -101,6 +102,7 @@ class JobRunner:
             self.current = job
             proc.clear_cancel()
             job.status, job.started = "running", time.time()
+            live.emit("job_start", id=job.id, kind=job.kind, title=job.title)
             try:
                 job.fn(job)
                 job.status, job.progress, job.label = "done", 1.0, "done"
@@ -114,6 +116,8 @@ class JobRunner:
             finally:
                 job.finished = time.time(); self.current = None
                 proc.clear_cancel()
+                live.emit("job_end", id=job.id, kind=job.kind, status=job.status, error=job.error,
+                          video_id=job.video_id, result=job.result)
 
 
 class StdoutToJob:
