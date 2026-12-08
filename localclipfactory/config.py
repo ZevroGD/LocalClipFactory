@@ -39,7 +39,10 @@ DEFAULTS = {
     },
     "render": {
         "width": 1080, "height": 1920,   # 720x1280 renders faster
-        "layout": "auto",                # auto | blur_fit | center_crop  (subject/face-aware crop: not implemented yet)
+        "layout": "auto",                # auto | blur_fit | center_crop | cam_top (facecam on top, needs a detected/drawn camera)
+        "camera": "auto",                # auto = use the detected / manually set facecam when there is one; off = ignore it
+        "cam_game": "fit",               # cam_top: how the game is shown below the camera: fit (whole frame) | fill (zoomed)
+        "cam_hide": True,                # cam_top: blur the camera in the game picture so it does not appear twice
         "crop_x": 0.5,                   # center_crop horizontal position, 0 = left edge, 1 = right edge
         "crf": 20, "preset": "veryfast",
         "pad_start_s": 0.2, "pad_end_s": 0.35,
@@ -59,6 +62,7 @@ DEFAULTS = {
         "word_highlight": None,          # None = preset default
         "text_color": None, "highlight_color": None, "outline_color": None,
     },
+    "camera": {"samples": 24},           # frames sampled when looking for the facecam
     "metadata": {"add_shorts_tag": True, "max_hashtags": 5, "title_max": 100},
     "qc": {"enabled": True, "min_word_confidence": 0.5,
            "reject_score_max": 3, "reject_min_low": 2},   # a model REJECT needs >= reject_min_low core scores <= reject_score_max

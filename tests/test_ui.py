@@ -127,6 +127,24 @@ class Window(unittest.TestCase):
         ui.set_vars["highlights.min_score"][0].set("500"); ui.save_settings()
         self.assertIn("Invalid", ui.l_setmsg.cget("text"))
 
+    def test_camera_label_follows_the_selected_video_and_errors_are_clear(self):
+        from unittest import mock
+        from localclipfactory import camera
+        from localclipfactory.core import ApiError
+        ui = self.ui
+        ui.refresh_all(); ui.tv_videos.selection_set("vid1"); ui.on_select_video()
+        self.assertIn("not checked", ui.l_cam.cget("text"))
+        ui.core.camera_set("vid1", {"rect": [0.7, 0.02, 0.28, 0.3]}); ui.load_video("vid1")
+        self.assertIn("top-right", ui.l_cam.cget("text")); self.assertIn("drawn by you", ui.l_cam.cget("text"))
+        with self.assertRaises(ApiError): ui.core.camera_set("vid1", {"rect": [0.9, 0.9, 0.5, 0.5]})
+        with self.assertRaises(ApiError) as cm: ui.core.camera_frame("vid1")                # the fixture has no source video
+        self.assertEqual(cm.exception.status, 404)
+        with mock.patch.object(camera, "available", return_value=None), self.assertRaises(ApiError) as cm:
+            ui.core.camera_detect("vid1")
+        self.assertTrue(cm.exception.extra["need_opencv"])
+        ui.core.camera_set("vid1", {"off": True}); ui.load_video("vid1")
+        self.assertIn("none", ui.l_cam.cget("text"))
+
     def test_models_tab_lists_models_and_tools(self):
         ui = self.ui; ui.refresh_all()
         self.assertIn("qwen2.5-1.5b", ui.tv_models.get_children()); self.assertTrue(ui.tv_tools.get_children())

@@ -13,7 +13,7 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 from tkinter.scrolledtext import ScrolledText
 
-from .. import live, metrics
+from .. import camera as cam_mod, live, metrics
 from ..core import ApiError, App
 from ..transcribe import SEGMENT_LINE
 
@@ -111,6 +111,9 @@ class UI:
         self.l_vinfo = ttk.Label(left, wraplength=300, justify="left", foreground="#475569"); self.l_vinfo.pack(fill="x", pady=4)
         ttk.Button(left, text="Analyse selected", command=lambda: self.analyse(False)).pack(fill="x", pady=1)
         ttk.Button(left, text="Force full re-analysis", command=lambda: self.analyse(True)).pack(fill="x", pady=1)
+        self.l_cam = ttk.Label(left, text="", wraplength=300, justify="left", foreground="#475569"); self.l_cam.pack(fill="x", pady=(8, 2))
+        ttk.Button(left, text="Detect camera", command=self.detect_camera).pack(fill="x", pady=1)
+        ttk.Button(left, text="Adjust camera…", command=self.adjust_camera).pack(fill="x", pady=1)
 
         self.nb = ttk.Notebook(body); body.add(self.nb, weight=5)
         self.tab_live, self.tab_cand, self.tab_clips, self.tab_tx, self.tab_models, self.tab_set, self.tab_log = \
@@ -217,7 +220,9 @@ class UI:
         self.tv_tools.heading("#0", text="Tool"); self.tv_tools.heading("state", text="State"); self.tv_tools.heading("path", text="Location")
         self.tv_tools.column("#0", width=120); self.tv_tools.column("state", width=80); self.tv_tools.column("path", width=600)
         self.tv_tools.pack(fill="x")
-        ttk.Button(f, text="Install / update tools", command=self.install_tools).pack(anchor="w", pady=4)
+        row0 = ttk.Frame(f); row0.pack(anchor="w", pady=4)
+        ttk.Button(row0, text="Install / update tools", command=self.install_tools).pack(side="left", padx=2)
+        ttk.Button(row0, text="Install camera detection (OpenCV, optional, ~100 MB)", command=self.install_opencv).pack(side="left", padx=2)
         ttk.Label(f, text="Models", style="Head.TLabel").pack(anchor="w", pady=(8, 0))
         self.tv_models = ttk.Treeview(f, columns=("kind", "state", "size", "licence", "note"), height=8, selectmode="browse")
         for col, w, txt in (("#0", 120, "Model"), ("kind", 70, "Type"), ("state", 90, "State"), ("size", 80, "Size"), ("licence", 100, "Licence"), ("note", 480, "Note")):
@@ -396,7 +401,7 @@ class UI:
                                   tags=("ACCEPT" if v["status"] == "ready" else "REJECT" if v["status"] == "failed" else "pending",))
         if keep and self.tv_videos.exists(keep):
             self.tv_videos.selection_set(keep)
-        missing = [k for k, v in S["tools"].items() if not v]
+        missing = [k for k, v in S["tools"].items() if not v and k != "opencv"]
         self.l_tools.configure(text=("Missing: " + ", ".join(missing) + "  → Models & tools tab") if missing else "")
         self._fill_models(S)
         if not self.set_vars:
@@ -418,6 +423,7 @@ class UI:
         except ApiError:
             return
         fb = D["feedback"]
+        self.l_cam.configure(text=cam_mod.describe(D.get("camera")))
         keep = set(self.tv_cand.selection())
         self.tv_cand.delete(*self.tv_cand.get_children())
         order = {"selected": 0, "reserve": 1, "borderline": 2, "dropped": 3, "rejected": 4}
@@ -542,7 +548,7 @@ class UI:
         S = self.S["settings"]
         vals = {"layout": tk.StringVar(value=""), "preset": tk.StringVar(value=""), "res": tk.StringVar(value=""), "noqc": tk.BooleanVar(value=False)}
         ttk.Label(f, text=f"Produce {len(ids)} clip(s)", style="Head.TLabel").grid(columnspan=2, sticky="w", pady=(0, 6))
-        for i, (lab, key, opts, cur) in enumerate((("Layout", "layout", ["", "blur_fit", "center_crop"], S["render.layout"]),
+        for i, (lab, key, opts, cur) in enumerate((("Layout", "layout", ["", "blur_fit", "center_crop", "cam_top"], S["render.layout"]),
                                                   ("Captions", "preset", ["", "classic", "bold", "boxed", "karaoke"], S["captions.preset"]),
                                                   ("Size", "res", ["", "720", "1080"], S["render.resolution"])), 1):
             ttk.Label(f, text=lab).grid(row=i, column=0, sticky="w", pady=2)
@@ -595,6 +601,74 @@ class UI:
     def install_tools(self) -> None:
         self.core.install_tools()
 
+    def install_opencv(self) -> None:
+        self.core.install_opencv()
+
+    def detect_camera(self) -> None:
+        if not self.cur_vid:
+            return messagebox.showinfo("LocalClip Factory", "Select a video first.")
+        try:
+            self.core.camera_detect(self.cur_vid)
+        except ApiError as e:
+            if e.extra.get("need_opencv"):
+                if messagebox.askyesno("Camera detection", "Detecting the camera needs OpenCV (optional, about 100 MB, stored inside the app folder).\n\n"
+                                       "Install it now? (You can also use Adjust camera… to draw the region by hand.)"):
+                    self.core.install_opencv()
+            else:
+                messagebox.showerror("LocalClip Factory", str(e))
+
+    def adjust_camera(self) -> None:
+        if not self.cur_vid:
+            return messagebox.showinfo("LocalClip Factory", "Select a video first.")
+        try:
+            png = self.core.camera_frame(self.cur_vid)
+        except ApiError as e:
+            return messagebox.showerror("LocalClip Factory", str(e))
+        vid = self.cur_vid
+        d = tk.Toplevel(self.root); d.title("Camera region"); d.transient(self.root)
+        img = tk.PhotoImage(file=png)
+        W, H = img.width(), img.height()
+        ttk.Label(d, text="Drag a rectangle around the streamer's webcam. It will be shown on top of the short.", padding=6).pack(anchor="w")
+        cv = tk.Canvas(d, width=W, height=H, highlightthickness=0, cursor="crosshair"); cv.pack(padx=8)
+        cv.image = img                                           # keep a reference or Tk drops the picture
+        cv.create_image(0, 0, anchor="nw", image=img)
+        st = {"rect": None, "start": None, "item": None}
+        cam = (self.D or {}).get("camera") or {}
+        if cam.get("found") and cam.get("mode") == "overlay":
+            x, y, w, h = cam["rect"]; st["rect"] = [x * W, y * H, (x + w) * W, (y + h) * H]
+
+        def draw():
+            if st["item"]: cv.delete(st["item"])
+            if st["rect"]:
+                st["item"] = cv.create_rectangle(*st["rect"], outline="#ef4444", width=3)
+
+        def clamp(e): return min(max(e.x, 0), W), min(max(e.y, 0), H)
+
+        def press(e): st["start"] = clamp(e); st["rect"] = [*st["start"], *st["start"]]; draw()
+
+        def drag(e):
+            (sx, sy), (x, y) = st["start"], clamp(e)
+            st["rect"] = [min(sx, x), min(sy, y), max(sx, x), max(sy, y)]; draw()
+        cv.bind("<ButtonPress-1>", press); cv.bind("<B1-Motion>", drag); draw()
+        row = ttk.Frame(d, padding=8); row.pack(fill="x")
+
+        def save():
+            r = st["rect"]
+            if not r or r[2] - r[0] < 0.04 * W or r[3] - r[1] < 0.04 * H:
+                return messagebox.showinfo("Camera region", "Drag a rectangle around the camera first.", parent=d)
+            try:
+                self.core.camera_set(vid, {"rect": [r[0] / W, r[1] / H, (r[2] - r[0]) / W, (r[3] - r[1]) / H]})
+            except ApiError as e:
+                return messagebox.showerror("Camera region", str(e), parent=d)
+            d.destroy(); self.load_video(vid)
+
+        def none():
+            self.core.camera_set(vid, {"off": True}); d.destroy(); self.load_video(vid)
+        ttk.Button(row, text="Save", command=save).pack(side="left")
+        ttk.Button(row, text="No camera in this video", command=none).pack(side="left", padx=6)
+        ttk.Button(row, text="Cancel", command=d.destroy).pack(side="left")
+        d.grab_set()
+
     def _fill_models(self, S) -> None:
         self.tv_tools.delete(*self.tv_tools.get_children())
         for k, v in S["tools"].items():
@@ -628,7 +702,9 @@ class UI:
                 ("Minimum payoff score", "highlights.min_payoff", "int", (0, 10)), ("Minimum hook score", "highlights.min_hook", "int", (0, 10)),
                 ("Minimum standalone score", "highlights.min_standalone", "int", (0, 10)), ("Clip length min (s)", "highlights.min_s", "int", (5, 120)),
                 ("Clip length max (s)", "highlights.max_s", "int", (10, 180)), ("Evaluations per video", "highlights.max_evaluations", "int", (1, 100)),
-                ("Layout", "render.layout", "choice", ["auto", "blur_fit", "center_crop"]), ("Resolution", "render.resolution", "choice", [1080, 720]),
+                ("Layout", "render.layout", "choice", ["auto", "blur_fit", "center_crop", "cam_top"]),
+                ("Use the camera region when known", "render.camera", "choice", ["auto", "off"]),
+                ("Game below the camera", "render.cam_game", "choice", ["fit", "fill"]), ("Resolution", "render.resolution", "choice", [1080, 720]),
                 ("Caption style", "captions.preset", "choice", ["classic", "bold", "boxed", "karaoke"]),
                 ("Quality-control review", "qc.enabled", "bool", None), ("Add #Shorts to descriptions", "metadata.add_shorts_tag", "bool", None)]
         for i, (label, key, kind, opt) in enumerate(spec):

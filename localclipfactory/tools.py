@@ -77,6 +77,9 @@ def status(paths, cfg) -> dict:
     except ToolMissing: out["llama-server"] = None
     try: out["yt-dlp"] = " ".join(ytdlp_cmd(paths, cfg))
     except ToolMissing: out["yt-dlp"] = None
+    from . import camera
+    ver = camera.available(paths)
+    out["opencv"] = f"OpenCV {ver} (optional: camera detection)" if ver else None
     return out
 
 

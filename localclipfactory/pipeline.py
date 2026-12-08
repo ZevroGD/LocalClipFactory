@@ -7,13 +7,13 @@ import shutil
 from pathlib import Path
 from typing import Callable, Optional
 
-from . import captions as cap, live, downloader, highlights as hl, media, metadata as md, qc as qcm, render as rd, transcribe as tr
+from . import camera as cam_mod, captions as cap, live, downloader, highlights as hl, media, metadata as md, qc as qcm, render as rd, transcribe as tr
 from .llm import LlamaServer
 from .models import ModelManager
 from .errors import LCFError, VideoUnavailable
 
 log = logging.getLogger("lcf.pipeline")
-RENDER_VERSION = 2      # bump when rendering/caption logic changes so existing clips are re-rendered
+RENDER_VERSION = 3      # bump when rendering/caption logic changes so existing clips are re-rendered
 Progress = Callable[[str, float], None]   # (label, 0..1)
 
 
@@ -200,6 +200,29 @@ class Pipeline:
         self.db.stage_finish(vid, "highlights")
         return result
 
+    # ---- facecam detection ---------------------------------------------
+    def camera(self, vid: str, force: bool = False, say=print) -> dict:
+        """Find the streamer's webcam overlay (OpenCV, optional). A rectangle drawn by the user is never overwritten
+        unless force=True. Result: processing/<id>/camera.json."""
+        existing = cam_mod.load(self.paths, vid)
+        if existing and not force and (existing.get("manual") or existing.get("found") is not None):
+            return existing
+        arts = self.db.artifacts(vid)
+        if "source" not in arts or "metadata" not in arts:
+            raise LCFError(f"{vid} has not been prepared yet (run `process` first).")
+        meta = json.loads(self.paths.abs(arts["metadata"]).read_text("utf-8"))
+        self.db.stage_start(vid, "camera")
+        try:
+            res = cam_mod.detect(self.paths, self.cfg, vid, self.paths.abs(arts["source"]), float(meta["duration"]),
+                                 lambda f: self.progress("camera", f))
+        except BaseException as e:
+            self.db.stage_finish(vid, "camera", error=str(e) or type(e).__name__)
+            raise
+        self.db.stage_finish(vid, "camera")
+        self.db.set_artifact(vid, "camera", self.paths.rel(cam_mod.path_for(self.paths, vid)))
+        say(cam_mod.describe(res))
+        return res
+
     # ---- Milestone 4: clip production ----------------------------------
     def produce(self, vid: str, clip_ids=None, count=None, layout=None, preset=None, width=None,
                 skip_qc=False, force=False, say=print, confirm=None) -> list[dict]:
@@ -247,6 +270,22 @@ class Pipeline:
         rc, cc = cfg["render"], cfg["captions"]
         style = cap.resolve_style(cc)
         W, H = int(rc["width"]), int(rc["height"])
+        camera = None
+        if rc["layout"] in ("auto", "cam_top") and rc["camera"] != "off":
+            camera = cam_mod.load(self.paths, vid)
+            if camera is None and cam_mod.available(self.paths):
+                say("Looking for the facecam ...")
+                try:
+                    camera = self.camera(vid, say=say)
+                except LCFError as e:
+                    say(f"Camera detection skipped: {e}")
+            elif camera is None and rc["layout"] == "auto":
+                say("No camera region known (OpenCV not installed): using the standard layout. You can draw the camera region by hand.")
+            if camera is not None and not camera.get("found"):
+                camera = None
+        if rc["layout"] == "cam_top" and camera is None:
+            raise LCFError("The 'cam_top' layout needs a camera region: detect it (install OpenCV first) or draw it by hand "
+                           "(GUI: Adjust camera).")
         tsha = hashlib.sha1(tpath.read_bytes()).hexdigest()
         results = []
 
@@ -260,7 +299,7 @@ class Pipeline:
             st = json.loads(state_path.read_text("utf-8")) if state_path.exists() else {}
             ss = max(0.0, c["start"] - rc["pad_start_s"])
             end_t = min(vdur, c["end"] + rc["pad_end_s"])
-            rfp = sha([RENDER_VERSION, c["start"], c["end"], rc, cc if cc["enabled"] else None, style, tsha, src.stat().st_size, W, H])
+            rfp = sha([RENDER_VERSION, camera, c["start"], c["end"], rc, cc if cc["enabled"] else None, style, tsha, src.stat().st_size, W, H])
             mp4, ass, srt = d / "clip.mp4", d / "captions.ass", d / "captions.srt"
             words = cap.gather_words(transcript, c["start"] - 0.05, c["end"] + 0.1) if cc["enabled"] else []
             # word times in gather_words are relative to its `a`; shift so they are relative to the clip start `ss`
@@ -279,7 +318,7 @@ class Pipeline:
                 live.set_task(f"Rendering clip {c['id']} ({end_t - ss:.0f}s) with FFmpeg")
                 used = rd.render(self.paths, cfg, src, mp4, ss, end_t - ss, layout, sw, sh,
                                  ass if cc["enabled"] and events else None, has_audio,
-                                 lambda f: self.progress("render", f))
+                                 lambda f: self.progress("render", f), camera)
                 st.update(render_fp=rfp, layout=used, qc_fp=None)
             st.update(ss=ss, end=end_t, caption_stats=cstats)
             confs = [w["p"] for w in words if "p" in w]

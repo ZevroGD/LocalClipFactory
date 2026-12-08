@@ -81,7 +81,7 @@ async function cancel(id){await api("POST",`/api/jobs/${id}/cancel`,{});refresh(
 function showJobs(){const d=$("#dlg");d.innerHTML=`<h3>Recent jobs</h3>`+S.jobs.map(j=>`<div class="card"><div class="row">${badge(j.status)}<b class="grow">${esc(j.title)}</b></div>${j.error?`<div style="color:var(--bad)">${esc(j.error)}</div>`:""}${j.log.length?`<pre>${esc(j.log.join("\n"))}</pre>`:""}</div>`).join("")+`<button onclick="this.closest('dialog').close()">Close</button>`;d.showModal()}
 /* ---------- home ---------- */
 function viewHome(){
-  const tl=S.tools,missing=Object.entries(tl).filter(([k,v])=>!v).map(([k])=>k);
+  const tl=S.tools,missing=Object.entries(tl).filter(([k,v])=>!v&&k!=="opencv").map(([k])=>k);
   const mm=S.models.filter(m=>(m.key===S.settings["whisper.model"]||m.key===S.settings["llm.model"])&&!m.installed);
   let h=`<h2>Videos</h2>`;
   if(missing.length)h+=`<div class="card banner"><b>Missing tools:</b> ${esc(missing.join(", "))}. <button class="p" onclick="installTools()">Install tools</button></div>`;
@@ -126,7 +126,7 @@ function candHtml(){const cs=D.candidates;if(!cs.length)return `<p class="muted"
   if(!cs.some(c=>c.status==="selected"))h+=`<div class="card banner">No clip cleared the quality bar. That is a valid result. You can still tick a borderline one and produce it.</div>`;
   h+=show.map(candCard).join("")||`<p class="muted">Nothing in this filter.</p>`;
   h+=`<div class="card"><div class="row"><b class="grow">Produce ${nsel} selected clip(s)</b>
-  <select id="o-layout"><option value="">layout: ${esc(S.settings["render.layout"])}</option><option>blur_fit</option><option>center_crop</option></select>
+  <select id="o-layout"><option value="">layout: ${esc(S.settings["render.layout"])}</option><option>blur_fit</option><option>center_crop</option><option>cam_top</option></select>
   <select id="o-preset"><option value="">captions: ${esc(S.settings["captions.preset"])}</option><option>classic</option><option>bold</option><option>boxed</option><option>karaoke</option></select>
   <select id="o-res"><option value="">size: ${S.settings["render.resolution"]===720?"720p":"1080p"}</option><option value="720">720x1280 (faster)</option><option value="1080">1080x1920</option></select>
   <button class="p" ${nsel?"":"disabled"} onclick="produce()">Produce</button></div></div>`;return h}
@@ -185,7 +185,7 @@ function viewSettings(){const s=S.settings,R=S.registry,opt=(vals,cur)=>vals.map
   ${row("Minimum payoff / hook / standalone score",num("highlights.min_payoff",0,10)+" "+num("highlights.min_hook",0,10)+" "+num("highlights.min_standalone",0,10))}
   ${row("Clip length (seconds)",num("highlights.min_s",5,120)+" to "+num("highlights.max_s",10,180))}
   ${row("Evaluations per video",num("highlights.max_evaluations",1,100),"Each takes ~20-40 s on a laptop CPU")}
-  ${row("Layout",`<select data-k="render.layout">${opt(["auto","blur_fit","center_crop"],s["render.layout"])}</select>`)}
+  ${row("Layout",`<select data-k="render.layout">${opt(["auto","blur_fit","center_crop","cam_top"],s["render.layout"])}</select>`)}
   ${row("Resolution",`<select data-k="render.resolution">${opt([1080,720],s["render.resolution"])}</select>`,"720 renders faster")}
   ${row("Caption style",`<select data-k="captions.preset">${opt(["classic","bold","boxed","karaoke"],s["captions.preset"])}</select>`)}
   ${row("Quality-control review",`<input type="checkbox" data-k="qc.enabled" ${s["qc.enabled"]?"checked":""}>`)}

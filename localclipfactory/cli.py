@@ -59,6 +59,9 @@ def cmd_config(a, ctx) -> int:
 
 def cmd_tools(a, ctx) -> int:
     paths, cfg, _ = ctx
+    if a.action == "install-opencv":
+        from . import camera
+        camera.install_opencv(paths)
     if a.action == "install":
         tools.install(paths)
         tools.install_whisper(paths, cfg)
@@ -128,6 +131,29 @@ def cmd_highlights(a, ctx) -> int:
     if bad:
         print(f"\n  note: {len(bad)} of {len(res['windows'])} transcript windows produced no usable output (see logs).")
     print(f"\nSaved: processing/{vid}/candidates.json")
+    return 0
+
+
+def cmd_camera(a, ctx) -> int:
+    from . import camera
+    paths, cfg, db = ctx
+    if not db.get_video(a.video):
+        raise LCFError(f"Unknown video id '{a.video}'. See `videos`.")
+    pl = Pipeline(paths, cfg, db, _bar)
+    if a.off:
+        cam = camera.set_none(paths, a.video)
+    elif a.rect:
+        try:
+            cam = camera.set_manual(paths, a.video, [float(v) for v in a.rect.split(",")])
+        except ValueError:
+            raise LCFError("--rect needs four numbers: x,y,width,height as fractions of the frame, e.g. 0.73,0.02,0.25,0.34")
+    elif a.detect or camera.load(paths, a.video) is None:
+        cam = pl.camera(a.video, force=a.detect)
+    else:
+        cam = camera.load(paths, a.video)
+    print("\n" + camera.describe(cam))
+    if cam.get("found") and cam.get("mode") == "overlay":
+        print(f"  rectangle (x, y, w, h): {cam['rect']}  -> `produce` will put it on top (layout auto / cam_top)")
     return 0
 
 
@@ -256,12 +282,18 @@ def build_parser() -> argparse.ArgumentParser:
     pr.add_argument("target", help="video id (after `highlights`)")
     pr.add_argument("--clip", action="append", help="candidate id to produce (repeatable); default: selected clips")
     pr.add_argument("--count", type=int, help="only the first N selected clips")
-    pr.add_argument("--layout", choices=["auto", "blur_fit", "center_crop"])
+    pr.add_argument("--layout", choices=["auto", "blur_fit", "center_crop", "cam_top"])
     pr.add_argument("--preset", choices=["classic", "bold", "boxed", "karaoke"], help="caption style")
     pr.add_argument("--res", type=int, choices=[720, 1080], help="720 = 720x1280 (faster), 1080 = 1080x1920")
     pr.add_argument("--no-qc", action="store_true")
     pr.add_argument("--force", action="store_true")
     pr.set_defaults(fn=cmd_produce)
+    cm = sub.add_parser("camera", help="find (or set by hand) the streamer's webcam region, shown on top of the short")
+    cm.add_argument("video", help="video id")
+    cm.add_argument("--detect", action="store_true", help="run detection again (OpenCV needed)")
+    cm.add_argument("--rect", help="set the camera region by hand: x,y,width,height as fractions of the frame")
+    cm.add_argument("--off", action="store_true", help="this video has no camera / do not use one")
+    cm.set_defaults(fn=cmd_camera)
     g = sub.add_parser("gui", help="open the graphical interface (desktop window; --web for the browser version)")
     g.add_argument("--web", action="store_true", help="use the local browser version instead of the desktop window")
     g.add_argument("--port", type=int, default=8765)
@@ -278,7 +310,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("status", help="show paths, tools and counts").set_defaults(fn=cmd_status)
     sub.add_parser("config", help="show effective configuration").set_defaults(fn=cmd_config)
     t = sub.add_parser("tools", help="check or install ffmpeg / yt-dlp into tools/")
-    t.add_argument("action", nargs="?", choices=["check", "install"], default="check")
+    t.add_argument("action", nargs="?", choices=["check", "install", "install-opencv"], default="check")
     t.set_defaults(fn=cmd_tools)
     return p
 

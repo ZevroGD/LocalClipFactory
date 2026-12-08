@@ -3,7 +3,7 @@
 Portable, local AI tool that turns long videos into captioned vertical Shorts. No subscriptions or paid APIs.
 Only process videos you own or have permission to repurpose.
 
-See `docs/ARCHITECTURE.md` for the plan. Current status: **Milestone 4 (clip production) + reworked highlight detection + desktop GUI with live output**.
+See `docs/ARCHITECTURE.md` for the plan. Current status: **Milestone 4 (clip production) + reworked highlight detection + desktop GUI with live output + camera-on-top layout**.
 
 ## Graphical interface
 
@@ -85,6 +85,29 @@ selected** (and `produce` says so); near misses are listed as `borderline` and c
 Results: `processing/<id>/candidates.json` (moments, raw verdicts, gate results, rejection reasons) and the
 `candidates` table. Scores are estimated content quality, not predicted views.
 `qwen2.5-3b` judges better than the default 1.5B but is under a research / non-commercial licence.
+
+### Camera on top (facecam detection)
+
+For stream recordings with a webcam overlay, clips can be rendered with the **camera at the top** (full width, about 30-45% of
+the short) and the game below it (whole frame on a blurred background, or zoomed with `cam_game: fill`). The camera is also
+blurred inside the game picture so it does not appear twice (`cam_hide`).
+
+```
+launch.bat tools install-opencv      :: optional, once: OpenCV into tools\pylibs (about 100-200 MB on disk, Apache-2.0)
+launch.bat camera <video id>         :: detect it (also happens automatically on `produce` when OpenCV is installed)
+launch.bat camera <video id> --rect 0.73,0.02,0.25,0.34   :: or set the region by hand (x,y,width,height as fractions)
+launch.bat camera <video id> --off   :: this video has no camera
+```
+
+In the window: *Detect camera* and *Adjust camera…* (drag a rectangle on a still frame) under the video list; *Models & tools*
+has the OpenCV install button. With layout `auto` (default) the camera layout is used whenever a camera region is known;
+`cam_top` forces it (and complains if there is none); `render.camera: off` ignores it. A video where one big face fills the
+frame is treated as a talking head: the 9:16 crop follows the face instead.
+
+How detection works: it samples ~24 frames, finds faces with OpenCV's Haar detector and keeps a face that stays in the same
+place (the webcam overlay is static; faces in the game move). The overlay rectangle is then located from edges that stay
+put in the temporal median image. It runs in a separate process, so OpenCV's memory is released afterwards. A hand-drawn
+region is never overwritten by detection.
 
 ### Clip production (Milestone 4)
 

@@ -188,3 +188,26 @@ previous word or shown as its own word.
   `tcl86t.dll`, `tk86t.dll` from a full Python install into `runtime/`, or ship the web GUI as the fallback.
 - Tested on Linux under a virtual display (layout checked by screenshots) and with unit tests. Not yet run on Windows:
   the Windows-specific parts are DPI awareness, the process-memory / CPU ctypes calls, and `os.startfile` for previews.
+
+## Camera detection and the camera-on-top layout
+
+- Optional dependency: OpenCV (headless 4.x) + numpy, installed on demand into `tools/pylibs` with pip (inside the app
+  folder, no admin). Never imported by the main program: `camdetect.py` runs as a separate process (OpenCV's ~100 MB is
+  freed afterwards; crashes and cancellation are isolated). `camera.available()` runs a probe in a subprocess (cached) and
+  also checks that the face model can be loaded, because OpenCV 5 builds may not ship it (found when testing).
+- Face detector: Haar `frontalface_alt2` (bundled with OpenCV 4, no download, no extra licence). Weaker than modern
+  detectors (side views, glasses, dim light, tiny faces, avatars/VTubers are missed), so detection is a proposal: the GUI
+  lets you draw the rectangle yourself and a hand-drawn region is never overwritten. YuNet would be better but its model file
+  is stored via Git LFS (not fetchable from raw GitHub); a later upgrade.
+- Method: sample ~24 frames (960 px wide); cluster face boxes; the camera is a cluster seen in >= 30% of frames whose centre
+  stays within 4% of the frame width (a streamer's overlay is static, in-game faces move). Rectangle: from the temporal
+  *median* image (moving game content cancels out), for each side take the strongest line that is an edge along >= 70% of
+  its length (ties: outermost, so a drawn border is included), else the frame border, else an expanded face box. Edge
+  threshold adapts to grainy footage. One big face / a rectangle over 55% of the frame = talking head: 9:16 crop follows the face.
+- Layout `cam_top`: camera crop scaled to full width (height clamped to 28-46% of the short), game below (fit on a blurred
+  background, or fill/zoomed), camera blurred inside the game picture; the camera crop is trimmed ~1.2% to drop its border
+  and any game sliver. Camera data (`camera.json`) is part of the render fingerprint, so moving the region re-renders only
+  the affected clips; RENDER_VERSION is now 3.
+- Tested: pure analysis on synthetic frames (decoy faces, edge inside the camera picture, corner overlay, grainy game,
+  talking head), real renders with pixel checks, and the real detector on a public-domain portrait (NASA, IoU > 0.85)
+  composited onto a noisy 'game'. Not tested on real stream footage or on Windows.

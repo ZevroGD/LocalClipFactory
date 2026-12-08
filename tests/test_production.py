@@ -256,6 +256,44 @@ class ProduceEndToEnd(unittest.TestCase):
         self.assertEqual(res[0]["decision"], "NEEDS_REVIEW")
         self.assertIn("not low enough", " ".join(res[0]["qc"]["reasons"]))
 
+    def test_camera_region_puts_the_camera_on_top_and_changes_trigger_rerender(self):
+        from localclipfactory import camera
+        pl, vid = self.video()
+        camera.set_manual(self.paths, vid, [0.55, 0.05, 0.4, 0.4])
+        self.replies(meta_reply(), qc_reply())
+        res = pl.produce(vid, width=720, say=lambda *_: None)
+        d = self.paths.abs(res[0]["dir"])
+        self.assertEqual(json.loads((d / "clip.json").read_text())["layout"], "cam_top")
+        mt = (d / "clip.mp4").stat().st_mtime_ns
+        pl.produce(vid, width=720, say=lambda *_: None)                                   # unchanged -> nothing re-rendered
+        self.assertEqual((d / "clip.mp4").stat().st_mtime_ns, mt)
+        camera.set_manual(self.paths, vid, [0.05, 0.05, 0.4, 0.4])                        # camera moved -> re-render (+ QC only)
+        self.replies(qc_reply())
+        pl.produce(vid, width=720, say=lambda *_: None)
+        self.assertNotEqual((d / "clip.mp4").stat().st_mtime_ns, mt)
+        camera.set_none(self.paths, vid)                                                  # camera switched off -> standard layout
+        self.replies(qc_reply())
+        pl.produce(vid, width=720, say=lambda *_: None)
+        self.assertEqual(json.loads((d / "clip.json").read_text())["layout"], "blur_fit")
+
+    def test_cam_top_without_camera_is_a_clear_error(self):
+        from unittest import mock
+        from localclipfactory import camera
+        from localclipfactory.errors import LCFError
+        pl, vid = self.video()
+        with mock.patch.object(camera, "available", return_value=None), self.assertRaisesRegex(LCFError, "camera region"):
+            pl.produce(vid, layout="cam_top", width=720, say=lambda *_: None)
+
+    def test_auto_layout_without_opencv_falls_back_and_says_so(self):
+        from unittest import mock
+        from localclipfactory import camera
+        pl, vid = self.video()
+        self.replies(meta_reply(), qc_reply())
+        said = []
+        with mock.patch.object(camera, "available", return_value=None):
+            pl.produce(vid, width=720, say=said.append)
+        self.assertTrue(any("No camera region known" in m for m in said))
+
     def test_old_candidates_file_is_refused(self):
         pl, vid = self.video()
         f = self.paths.video_work_dir(vid) / "candidates.json"

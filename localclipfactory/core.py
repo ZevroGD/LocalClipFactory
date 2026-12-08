@@ -5,7 +5,7 @@ import json
 import re
 from pathlib import Path
 
-from . import config, live, tools
+from . import camera as cam_mod, config, live, tools
 from .db import DB
 from .errors import LCFError
 from .models import REGISTRY, ModelManager
@@ -27,7 +27,8 @@ FIELDS = {
     "highlights.final_count": _int(1, 20), "highlights.min_score": _int(0, 100), "highlights.min_payoff": _int(0, 10),
     "highlights.min_hook": _int(0, 10), "highlights.min_standalone": _int(0, 10),
     "highlights.max_evaluations": _int(1, 100), "highlights.min_s": _int(5, 120), "highlights.max_s": _int(10, 180),
-    "render.layout": _choice("auto", "blur_fit", "center_crop"),
+    "render.layout": _choice("auto", "blur_fit", "center_crop", "cam_top"),
+    "render.camera": _choice("auto", "off"), "render.cam_game": _choice("fit", "fill"),
     "render.resolution": _choice(720, 1080),
     "captions.preset": _choice("classic", "bold", "boxed", "karaoke"),
     "qc.enabled": _bool, "metadata.add_shorts_tag": _bool,
@@ -65,7 +66,7 @@ class App:
         keys = ("whisper.model", "whisper.language", "whisper.beam_size", "llm.model", "highlights.final_count",
                 "highlights.min_score", "highlights.min_payoff", "highlights.min_hook", "highlights.min_standalone",
                 "highlights.max_evaluations", "highlights.min_s", "highlights.max_s", "render.layout",
-                "captions.preset", "qc.enabled", "metadata.add_shorts_tag")
+                "render.camera", "render.cam_game", "captions.preset", "qc.enabled", "metadata.add_shorts_tag")
         settings = {k: _get(cfg, k) for k in keys}
         settings["render.resolution"] = 720 if int(cfg["render"]["width"]) == 720 else 1080
         return {"root": str(self.paths.root), "tools": tools.status(self.paths, cfg), "models": mm.table(),
@@ -90,7 +91,7 @@ class App:
         finally:
             db.close()
         src = self._source(vid)
-        return {"video": dict(v), "candidates": cands, "clips": clips, "feedback": fb,
+        return {"video": dict(v), "candidates": cands, "clips": clips, "feedback": fb, "camera": cam_mod.load(self.paths, vid),
                 "has_transcript": "transcript" in arts, "has_source": bool(src),
                 "source_url": f"/media/{vid}/source" if src else None}
 
@@ -184,7 +185,7 @@ class App:
             self._need_models(cfg, [cfg["llm"]["model"]])      # metadata (and QC) always use the local LLM
         opts = {"layout": body.get("layout") or None, "preset": body.get("preset") or None,
                 "width": body.get("res") or None, "skip_qc": bool(body.get("no_qc"))}
-        if opts["layout"] not in (None, "auto", "blur_fit", "center_crop") or opts["preset"] not in (None, "classic", "bold", "boxed", "karaoke") \
+        if opts["layout"] not in (None, "auto", "blur_fit", "center_crop", "cam_top") or opts["preset"] not in (None, "classic", "bold", "boxed", "karaoke") \
                 or opts["width"] not in (None, 720, 1080):
             raise ApiError(400, "Invalid layout / preset / resolution.")
 
@@ -227,6 +228,59 @@ class App:
                               out, end - start, lambda f: job.report("cutting preview", f))
             job.result = str(out)
         return self.runner.submit("preview", f"Preview {cid}", work).to_dict()
+
+    # ---------------------------------------------------------------- facecam
+    def camera_detect(self, vid: str) -> dict:
+        self._known(vid)
+        if not cam_mod.available(self.paths):
+            raise ApiError(409, "Camera detection needs OpenCV (optional, ~100 MB). Install it first, or draw the camera region by hand.",
+                           need_opencv=True)
+
+        def work(job):
+            _, db, pl = self._pipeline(job)
+            try:
+                job.video_id = vid; job.stage("Find the camera", 0, 1)
+                job.say(cam_mod.describe(pl.camera(vid, force=True, say=job.say)))
+            finally:
+                db.close()
+        return self.runner.submit("camera", f"Find the camera in {vid}", work).to_dict()
+
+    def camera_set(self, vid: str, body: dict) -> dict:
+        self._known(vid)
+        try:
+            if body.get("off"):
+                return cam_mod.set_none(self.paths, vid)
+            return cam_mod.set_manual(self.paths, vid, body.get("rect"))
+        except LCFError as e:
+            raise ApiError(400, str(e))
+
+    def camera_frame(self, vid: str) -> str:
+        """A still frame (960 px wide PNG) for drawing the camera region by hand."""
+        self._known(vid)
+        src = self._source(vid)
+        if not src:
+            raise ApiError(404, "Source video not found.")
+        out = self.paths.cache / "previews" / f"{vid}_frame.png"
+        if not out.exists():
+            from . import proc
+            db = self.db()
+            try:
+                dur = float((db.get_video(vid)["duration"]) or 60)
+            finally:
+                db.close()
+            out.parent.mkdir(parents=True, exist_ok=True)
+            tmp = out.with_name(out.stem + ".part.png")
+            code, lines = proc.run([tools.find(self.paths, self.cfg(), "ffmpeg"), "-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-ss",
+                                    f"{dur * 0.3:.2f}", "-i", str(src), "-frames:v", "1", "-vf", "scale=960:-2", str(tmp)])
+            if code != 0 or not tmp.exists():
+                raise ApiError(500, "Could not read a frame from the video.")
+            tmp.replace(out)
+        return str(out)
+
+    def install_opencv(self) -> dict:
+        def work(job):
+            cam_mod.install_opencv(self.paths, say=job.say)
+        return self.runner.submit("opencv", "Install camera detection (OpenCV)", work).to_dict()
 
     def install_tools(self) -> dict:
         def work(job):

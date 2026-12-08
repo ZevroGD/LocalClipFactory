@@ -34,6 +34,10 @@ def _src(cmd: list[str]) -> str:
         name = name[:-4]
     if name.startswith("python") and "yt_dlp" in cmd:
         return "yt-dlp"
+    if name.startswith("python") and any(str(c).endswith("camdetect.py") for c in cmd):
+        return "camera"
+    if name.startswith("python") and "pip" in cmd:
+        return "pip"
     return name
 
 
@@ -43,14 +47,14 @@ def active_children() -> list[tuple[str, int]]:
 def cancelled() -> bool: return _CANCEL.is_set()
 
 
-def run(cmd: list[str], on_line: Optional[Callable[[str], None]] = None, cwd=None) -> tuple[int, list[str]]:
+def run(cmd: list[str], on_line: Optional[Callable[[str], None]] = None, cwd=None, env=None) -> tuple[int, list[str]]:
     if _CANCEL.is_set():
         raise Cancelled("Cancelled.")
     log.debug("exec: %s", " ".join(f'"{c}"' if " " in c else c for c in cmd))
     flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
     p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                          stdin=subprocess.DEVNULL, text=True, encoding="utf-8",
-                         errors="replace", creationflags=flags, cwd=cwd)
+                         errors="replace", creationflags=flags, cwd=cwd, env=env)
     p._lcf_src = _src(cmd)
     with _LOCK:
         _ACTIVE.add(p)
