@@ -211,3 +211,17 @@ previous word or shown as its own word.
 - Tested: pure analysis on synthetic frames (decoy faces, edge inside the camera picture, corner overlay, grainy game,
   talking head), real renders with pixel checks, and the real detector on a public-domain portrait (NASA, IoU > 0.85)
   composited onto a noisy 'game'. Not tested on real stream footage or on Windows.
+
+## GUI completeness
+
+- `settings.py` describes and validates every key of config.json (type, allowed values, range, pattern, help text; a test
+  fails if a new setting has no help text). Saving checks everything first (including cross-field rules such as
+  min clip length < max) and writes atomically, so a bad change never corrupts config.json. Hand-written extra keys in the
+  file are preserved. "Reset to default" removes the key.
+- `core.run_step` runs one step with per-run overrides (`prepare`, `transcribe`, `highlights`, `analyse`);
+  `Pipeline.reprocess` redoes preparation for a known video (using our copy when a local original has moved).
+- Removing a video hides it and deletes its derived rows; ratings (training data) are kept. Files are only deleted if the
+  user asks, and the user's own original file is never touched.
+- The browser GUI (`gui --web`) was not extended with these controls; the desktop window is the complete interface.
+- Still not features anywhere (so not in the GUI): editing titles / captions / clip boundaries by hand, channel monitoring,
+  publishing to YouTube (Milestone 5).

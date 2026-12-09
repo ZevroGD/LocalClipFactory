@@ -98,7 +98,7 @@ class DB:
         return self.conn.execute("SELECT * FROM videos WHERE id=?", (vid,)).fetchone()
 
     def list_videos(self):
-        return self.conn.execute("SELECT * FROM videos ORDER BY created DESC").fetchall()
+        return self.conn.execute("SELECT * FROM videos WHERE status != 'removed' ORDER BY created DESC").fetchall()
 
     # stages
     def get_stage(self, vid, stage):
@@ -161,3 +161,10 @@ class DB:
     def list_feedback(self, vid):
         return self.conn.execute("SELECT video_id,cand_id,kind,verdict,note,created FROM feedback WHERE video_id=?",
                                  (vid,)).fetchall()
+
+    def remove_video(self, vid):
+        """Forget a video. The row and the user's ratings stay (they are training data) but the video is hidden."""
+        with self.tx() as c:
+            for table in ("artifacts", "stages", "candidates", "clips"):
+                c.execute(f"DELETE FROM {table} WHERE video_id=?", (vid,))
+            c.execute("UPDATE videos SET status='removed', error=NULL, updated=? WHERE id=?", (time.time(), vid))

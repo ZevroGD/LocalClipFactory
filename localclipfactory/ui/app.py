@@ -13,7 +13,7 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 from tkinter.scrolledtext import ScrolledText
 
-from .. import camera as cam_mod, live, metrics
+from .. import camera as cam_mod, live, metrics, settings as settings_mod
 from ..core import ApiError, App
 from ..transcribe import SEGMENT_LINE
 
@@ -111,17 +111,20 @@ class UI:
         self.l_vinfo = ttk.Label(left, wraplength=300, justify="left", foreground="#475569"); self.l_vinfo.pack(fill="x", pady=4)
         ttk.Button(left, text="Analyse selected", command=lambda: self.analyse(False)).pack(fill="x", pady=1)
         ttk.Button(left, text="Force full re-analysis", command=lambda: self.analyse(True)).pack(fill="x", pady=1)
+        ttk.Button(left, text="Run a single step…", command=self.step_dialog).pack(fill="x", pady=1)
+        ttk.Button(left, text="Remove video…", command=self.remove_video).pack(fill="x", pady=(1, 6))
         self.l_cam = ttk.Label(left, text="", wraplength=300, justify="left", foreground="#475569"); self.l_cam.pack(fill="x", pady=(8, 2))
         ttk.Button(left, text="Detect camera", command=self.detect_camera).pack(fill="x", pady=1)
         ttk.Button(left, text="Adjust camera…", command=self.adjust_camera).pack(fill="x", pady=1)
 
         self.nb = ttk.Notebook(body); body.add(self.nb, weight=5)
-        self.tab_live, self.tab_cand, self.tab_clips, self.tab_tx, self.tab_models, self.tab_set, self.tab_log = \
-            (ttk.Frame(self.nb, padding=6) for _ in range(7))
+        (self.tab_live, self.tab_cand, self.tab_clips, self.tab_tx, self.tab_models, self.tab_set, self.tab_adv, self.tab_jobs,
+         self.tab_log) = (ttk.Frame(self.nb, padding=6) for _ in range(9))
         for t, name in ((self.tab_live, "Live"), (self.tab_cand, "Candidates"), (self.tab_clips, "Clips"), (self.tab_tx, "Transcript"),
-                        (self.tab_models, "Models & tools"), (self.tab_set, "Settings"), (self.tab_log, "Log")):
+                        (self.tab_models, "Models & tools"), (self.tab_set, "Settings"), (self.tab_adv, "Advanced"),
+                        (self.tab_jobs, "Jobs"), (self.tab_log, "Log")):
             self.nb.add(t, text=name)
-        self._build_live(); self._build_cand(); self._build_clips(); self._build_tx(); self._build_models(); self._build_settings(); self._build_log()
+        self._build_live(); self._build_cand(); self._build_clips(); self._build_tx(); self._build_models(); self._build_settings(); self._build_adv(); self._build_jobs(); self._build_log()
         self.nb.bind("<<NotebookTabChanged>>", self._on_tab)
 
         bar = ttk.Frame(r, padding=(8, 4)); bar.pack(fill="x", side="bottom")
@@ -224,13 +227,19 @@ class UI:
         ttk.Button(row0, text="Install / update tools", command=self.install_tools).pack(side="left", padx=2)
         ttk.Button(row0, text="Install camera detection (OpenCV, optional, ~100 MB)", command=self.install_opencv).pack(side="left", padx=2)
         ttk.Label(f, text="Models", style="Head.TLabel").pack(anchor="w", pady=(8, 0))
-        self.tv_models = ttk.Treeview(f, columns=("kind", "state", "size", "licence", "note"), height=8, selectmode="browse")
-        for col, w, txt in (("#0", 120, "Model"), ("kind", 70, "Type"), ("state", 90, "State"), ("size", 80, "Size"), ("licence", 100, "Licence"), ("note", 480, "Note")):
+        self.tv_models = ttk.Treeview(f, columns=("kind", "state", "size", "licence", "update", "note"), height=7, selectmode="browse")
+        for col, w, txt in (("#0", 120, "Model"), ("kind", 70, "Type"), ("state", 90, "State"), ("size", 80, "Size"), ("licence", 100, "Licence"), ("update", 110, "Updates"), ("note", 380, "Note")):
             self.tv_models.heading(col, text=txt); self.tv_models.column(col, width=w)
         self.tv_models.pack(fill="x")
         row = ttk.Frame(f); row.pack(anchor="w", pady=4)
         ttk.Button(row, text="Download selected", command=self.download_model).pack(side="left", padx=2)
         ttk.Button(row, text="Delete selected", command=self.delete_model).pack(side="left", padx=2)
+        ttk.Button(row, text="Check for updates", command=lambda: self.core.check_model_updates()).pack(side="left", padx=2)
+        ttk.Label(f, text="This computer", style="Head.TLabel").pack(anchor="w", pady=(10, 0))
+        self.l_status = ttk.Label(f, text="", justify="left", foreground="#475569"); self.l_status.pack(anchor="w")
+        rowf = ttk.Frame(f); rowf.pack(anchor="w", pady=4)
+        for txt, key in (("Open app folder", "root"), ("Open config.json", "config"), ("Open logs", "logs"), ("Open produced clips", "exports"), ("Open models", "models")):
+            ttk.Button(rowf, text=txt, command=lambda k=key: self.open_known(k)).pack(side="left", padx=2)
 
     def _build_settings(self) -> None:
         self.set_frame = self.tab_set
@@ -240,6 +249,9 @@ class UI:
         row = ttk.Frame(self.tab_log); row.pack(fill="x")
         ttk.Button(row, text="Refresh", command=self.load_log).pack(side="left")
         ttk.Label(row, text="  logs/lcf.log (last 300 lines)", foreground="#475569").pack(side="left")
+        self.v_debug = tk.BooleanVar(value=False)
+        ttk.Checkbutton(row, text="Debug logging (records every command and line of output)", variable=self.v_debug,
+                        command=lambda: self.core.set_debug(self.v_debug.get())).pack(side="right")
         self.t_log = self._text(self.tab_log); self.t_log.pack(fill="both", expand=True)
 
     # ================================================================ text helpers
@@ -366,6 +378,8 @@ class UI:
             dt = max(time.time() - self.llm["t0"], 1e-6)
             parts = [p for p in parts if not p.startswith("model ")] + [f"model: {self.llm['n']} tokens, {self.llm['n'] / dt:.1f}/s"]
         self.l_stats.configure(text="   |   ".join(parts))
+        if self.nb.select() == str(self.tab_jobs) and time.time() - getattr(self, "_jobs_t", 0) > 1.0:
+            self._jobs_t = time.time(); self.fill_jobs()
         m = self.metrics
         if m and m.get("n", 0) != self._metrics_seen:
             self._metrics_seen = m["n"]
@@ -450,6 +464,8 @@ class UI:
         cur = self.nb.select()
         if cur == str(self.tab_tx): self.load_transcript()
         elif cur == str(self.tab_log): self.load_log()
+        elif cur == str(self.tab_adv): self.fill_adv()
+        elif cur == str(self.tab_jobs): self.fill_jobs()
 
     def load_transcript(self) -> None:
         if not self.cur_vid or getattr(self, "_tx_loaded", None) == self.cur_vid:
@@ -554,13 +570,15 @@ class UI:
             ttk.Label(f, text=lab).grid(row=i, column=0, sticky="w", pady=2)
             ttk.Combobox(f, textvariable=vals[key], values=opts, state="readonly", width=16).grid(row=i, column=1, padx=6)
         ttk.Label(f, text=f"(blank = current setting)", foreground="#6b7280").grid(row=4, columnspan=2, sticky="w")
-        ttk.Checkbutton(f, text="skip quality review", variable=vals["noqc"]).grid(row=5, columnspan=2, sticky="w", pady=4)
+        ttk.Checkbutton(f, text="skip quality review", variable=vals["noqc"]).grid(row=5, columnspan=2, sticky="w", pady=(4, 0))
+        vals["force"] = tk.BooleanVar(value=False)
+        ttk.Checkbutton(f, text="redo everything (re-render, new title, new review)", variable=vals["force"]).grid(row=6, columnspan=2, sticky="w", pady=(0, 4))
 
         def go():
             d.destroy()
             self._submit(lambda b: self.core.produce(self.cur_vid, b), {"clips": ids, "layout": vals["layout"].get(), "preset": vals["preset"].get(),
-                                                                         "res": int(vals["res"].get() or 0) or None, "no_qc": vals["noqc"].get()})
-        ttk.Button(f, text="Produce", command=go).grid(row=6, column=1, sticky="e", pady=(8, 0))
+                                                                         "res": int(vals["res"].get() or 0) or None, "no_qc": vals["noqc"].get(), "force": vals["force"].get()})
+        ttk.Button(f, text="Produce", command=go).grid(row=7, column=1, sticky="e", pady=(8, 0))
         d.grab_set()
 
     def preview(self) -> None:
@@ -678,7 +696,12 @@ class UI:
         self.tv_models.delete(*self.tv_models.get_children())
         for m in S["models"]:
             size = f"{m['size'] / 1048576:.0f} MiB" if m["installed"] else f"~{m['approx_mb']} MiB"
-            self.tv_models.insert("", "end", iid=m["key"], text=m["key"], values=(m["kind"], "installed" if m["installed"] else "-", size, m["license"], m["note"] or m["description"]))
+            self.tv_models.insert("", "end", iid=m["key"], text=m["key"], values=(m["kind"], "installed" if m["installed"] else "-", size, m["license"],
+                                                                                   S.get("model_updates", {}).get(m["key"], ""), m["note"] or m["description"]))
+        p = S["paths"]
+        counts = collections.Counter(v["status"] for v in S["videos"])
+        self.l_status.configure(text=f"Folder: {p['root']}\nDatabase: {p['database']}\nVideos: " + (", ".join(f"{n} {k}" for k, n in counts.items()) or "none") +
+                                f"\nMemory in use by LocalClip Factory is shown in the status bar below.")
         if sel and self.tv_models.exists(sel[0]): self.tv_models.selection_set(sel[0])
 
     def download_model(self) -> None:
@@ -692,6 +715,227 @@ class UI:
         if sel and messagebox.askyesno("Delete model", f"Delete {sel[0]}?"):
             try: self.core.delete_model(sel[0]); self.refresh_all()
             except ApiError as e: messagebox.showerror("LocalClip Factory", str(e))
+
+    # ================================================================ steps, removal, folders
+    def step_dialog(self) -> None:
+        if not self.cur_vid:
+            return messagebox.showinfo("LocalClip Factory", "Select a video first.")
+        reg = self.S["registry"]; cur = self.S["settings"]
+        d = tk.Toplevel(self.root); d.title("Run a single step"); d.transient(self.root); d.resizable(False, False)
+        f = ttk.Frame(d, padding=12); f.pack()
+        step = tk.StringVar(value="transcribe")
+        ttk.Label(f, text=f"Video: {self.cur_vid}", style="Head.TLabel").grid(columnspan=2, sticky="w")
+        for i, (val, txt) in enumerate((("prepare", "Prepare: download / copy, probe, extract audio, analysis copy"), ("transcribe", "Transcribe with whisper.cpp"),
+                                        ("highlights", "Find clips (language model, needs the transcript)"), ("analyse", "Transcribe, then find clips"))):
+            ttk.Radiobutton(f, text=txt, value=val, variable=step).grid(row=1 + i, columnspan=2, sticky="w")
+        v = {"w": tk.StringVar(), "l": tk.StringVar(), "lang": tk.StringVar(), "count": tk.StringVar(), "force": tk.BooleanVar(value=False)}
+        rows = (("Transcription model", ttk.Combobox(f, textvariable=v["w"], values=[""] + [k for k in reg if reg[k]["kind"] == "whisper"], state="readonly", width=16), f"(blank = {cur['whisper.model']})"),
+                ("Language", ttk.Entry(f, textvariable=v["lang"], width=18), f"(blank = {cur['whisper.language']})"),
+                ("Clip-finding model", ttk.Combobox(f, textvariable=v["l"], values=[""] + [k for k in reg if reg[k]["kind"] == "llm"], state="readonly", width=16), f"(blank = {cur['llm.model']})"),
+                ("Clips to select", ttk.Entry(f, textvariable=v["count"], width=18), f"(blank = {cur['highlights.final_count']})"))
+        for i, (lab, w, hint) in enumerate(rows):
+            ttk.Label(f, text=lab).grid(row=5 + i, column=0, sticky="w", pady=2); w.grid(row=5 + i, column=1, sticky="w", padx=6)
+            ttk.Label(f, text=hint, foreground="#6b7280").grid(row=5 + i, column=2, sticky="w")
+        ttk.Checkbutton(f, text="redo even if this step is already done", variable=v["force"]).grid(row=9, columnspan=3, sticky="w", pady=4)
+
+        def go():
+            try:
+                count = int(v["count"].get()) if v["count"].get().strip() else None
+            except ValueError:
+                return messagebox.showerror("Run a single step", "Clips to select must be a number.", parent=d)
+            d.destroy()
+            self._submit(lambda b: self.core.run_step(self.cur_vid, b), {"step": step.get(), "whisper_model": v["w"].get(), "llm_model": v["l"].get(),
+                                                                         "language": v["lang"].get().strip(), "count": count, "force": v["force"].get()})
+        ttk.Button(f, text="Run", command=go).grid(row=10, column=2, sticky="e", pady=(8, 0))
+        d.grab_set()
+
+    def remove_video(self) -> None:
+        if not self.cur_vid:
+            return messagebox.showinfo("LocalClip Factory", "Select a video first.")
+        d = tk.Toplevel(self.root); d.title("Remove video"); d.transient(self.root); d.resizable(False, False)
+        f = ttk.Frame(d, padding=12); f.pack()
+        ttk.Label(f, text=f"Remove {self.cur_vid} from the list?", style="Head.TLabel").pack(anchor="w")
+        ttk.Label(f, text="Your Good/Bad ratings are kept (they are used to improve clip selection).", foreground="#475569").pack(anchor="w")
+        dele = tk.BooleanVar(value=False)
+        ttk.Checkbutton(f, text="Also delete its downloaded video, working files and produced clips from disk", variable=dele).pack(anchor="w", pady=8)
+
+        def go():
+            d.destroy()
+            try:
+                self.core.remove_video(self.cur_vid, dele.get())
+            except ApiError as e:
+                return messagebox.showerror("LocalClip Factory", str(e))
+            self.cur_vid = None; self.D = None; self.refresh_all()
+            for tv in (self.tv_cand, self.tv_clips):
+                tv.delete(*tv.get_children())
+        row = ttk.Frame(f); row.pack(fill="x")
+        ttk.Button(row, text="Cancel", command=d.destroy).pack(side="right"); ttk.Button(row, text="Remove", command=go).pack(side="right", padx=6)
+        d.grab_set()
+
+    def open_known(self, key: str) -> None:
+        p = self.S["paths"][key]
+        if not os.path.exists(p):
+            return messagebox.showinfo("LocalClip Factory", f"Not there yet: {p}")
+        open_path(p)
+
+    # ================================================================ advanced settings (every config.json key)
+    def _build_adv(self) -> None:
+        f = self.tab_adv
+        top = ttk.Frame(f); top.pack(fill="x", pady=(0, 4))
+        ttk.Label(top, text="Filter:").pack(side="left")
+        self.v_filter = tk.StringVar(); e = ttk.Entry(top, textvariable=self.v_filter, width=28); e.pack(side="left", padx=4)
+        self.v_filter.trace_add("write", lambda *_: self.fill_adv())
+        self.v_only_changed = tk.BooleanVar(value=False)
+        ttk.Checkbutton(top, text="only changed from default", variable=self.v_only_changed, command=self.fill_adv).pack(side="left", padx=6)
+        ttk.Button(top, text="Save changes", command=self.adv_save).pack(side="right", padx=2)
+        ttk.Button(top, text="Discard changes", command=self.adv_discard).pack(side="right", padx=2)
+        ttk.Button(top, text="Reset to default", command=self.adv_reset).pack(side="right", padx=2)
+        fr = ttk.Frame(f); fr.pack(fill="both", expand=True)
+        self.tv_adv = ttk.Treeview(fr, columns=("value", "default"), height=14, selectmode="browse")
+        self.tv_adv.heading("#0", text="Setting"); self.tv_adv.heading("value", text="Value"); self.tv_adv.heading("default", text="Default")
+        self.tv_adv.column("#0", width=260); self.tv_adv.column("value", width=220); self.tv_adv.column("default", width=160)
+        self.tv_adv.tag_configure("changed", foreground="#1d4ed8"); self.tv_adv.tag_configure("pending", foreground="#b45309")
+        self.tv_adv.tag_configure("section", foreground="#6b7280")
+        sb = ttk.Scrollbar(fr, command=self.tv_adv.yview); self.tv_adv.configure(yscrollcommand=sb.set)
+        self.tv_adv.pack(side="left", fill="both", expand=True); sb.pack(side="right", fill="y")
+        self.tv_adv.bind("<<TreeviewSelect>>", self.adv_select)
+        ed = ttk.LabelFrame(f, text="Selected setting", padding=8); ed.pack(fill="x", pady=(6, 0))
+        self.l_adv_key = ttk.Label(ed, text="", style="Head.TLabel"); self.l_adv_key.pack(anchor="w")
+        self.l_adv_help = ttk.Label(ed, text="Select a setting above.", wraplength=800, justify="left", foreground="#475569"); self.l_adv_help.pack(anchor="w")
+        self.adv_edit_row = ttk.Frame(ed); self.adv_edit_row.pack(anchor="w", pady=4)
+        self.l_adv_msg = ttk.Label(ed, text="", foreground="#b91c1c"); self.l_adv_msg.pack(anchor="w")
+        self.adv_items: dict = {}; self.adv_pending: dict = {}; self.adv_var = None; self.adv_sel = None
+
+    def fill_adv(self) -> None:
+        try:
+            items = self.core.settings_all()
+        except ApiError:
+            return
+        self.adv_items = {i["key"]: i for i in items}
+        q = self.v_filter.get().strip().lower()
+        keep = self.adv_sel
+        self.tv_adv.delete(*self.tv_adv.get_children())
+        sections: dict = {}
+        for it in items:
+            val = self.adv_pending.get(it["key"], it["value"]) if it["key"] in self.adv_pending else it["value"]
+            changed = (val != it["default"]) if it["key"] not in self.adv_pending else True
+            if self.v_only_changed.get() and not (it["changed"] or it["key"] in self.adv_pending):
+                continue
+            if q and q not in it["key"].lower() and q not in it["help"].lower():
+                continue
+            if it["section"] not in sections:
+                sections[it["section"]] = self.tv_adv.insert("", "end", iid="sec:" + it["section"], text=it["section"], open=True, tags=("section",))
+            show = lambda v: "" if v is None else ("on" if v is True else "off" if v is False else str(v))
+            tag = ("pending",) if it["key"] in self.adv_pending else ("changed",) if it["changed"] else ()
+            self.tv_adv.insert(sections[it["section"]], "end", iid=it["key"], text=it["key"].split(".", 1)[1], values=(show(val), show(it["default"])), tags=tag)
+        if keep and self.tv_adv.exists(keep):
+            self.tv_adv.selection_set(keep)
+
+    def adv_select(self, _e=None) -> None:
+        sel = self.tv_adv.selection()
+        if not sel or sel[0].startswith("sec:"):
+            return
+        key = sel[0]; it = self.adv_items[key]; self.adv_sel = key
+        self.l_adv_key.configure(text=key); self.l_adv_msg.configure(text="")
+        rng = f"   Allowed: {it['range'][0]} to {it['range'][1]}." if it["range"] else ""
+        dflt = f"   Default: {'(empty)' if it['default'] is None else it['default']}."
+        self.l_adv_help.configure(text=(it["help"] or "No description.") + rng + dflt)
+        for w in self.adv_edit_row.winfo_children():
+            w.destroy()
+        cur = self.adv_pending.get(key, it["value"])
+        if it["kind"] == "bool":
+            self.adv_var = tk.BooleanVar(value=bool(cur) if cur is not None else False)
+            ttk.Checkbutton(self.adv_edit_row, variable=self.adv_var, text="on").pack(side="left")
+        elif it["kind"] == "choice":
+            self.adv_var = tk.StringVar(value=str(cur))
+            ttk.Combobox(self.adv_edit_row, textvariable=self.adv_var, values=[str(c) for c in it["choices"]], state="readonly", width=24).pack(side="left")
+        else:
+            self.adv_var = tk.StringVar(value="" if cur is None else str(cur))
+            ttk.Entry(self.adv_edit_row, textvariable=self.adv_var, width=44).pack(side="left")
+        ttk.Button(self.adv_edit_row, text="Apply", command=self.adv_apply).pack(side="left", padx=8)
+
+    def adv_apply(self) -> None:
+        key = self.adv_sel
+        if not key:
+            return
+        it = self.adv_items[key]; raw = self.adv_var.get()
+        if it["kind"] == "int":
+            try: raw = int(raw) if str(raw).strip() != "" else None
+            except ValueError: return self.l_adv_msg.configure(text="must be a whole number")
+        elif it["kind"] == "float":
+            try: raw = float(raw)
+            except ValueError: return self.l_adv_msg.configure(text="must be a number")
+        try:
+            val = settings_mod.validate_value(key, raw)
+        except ValueError as e:
+            return self.l_adv_msg.configure(text=str(e))
+        if val == it["value"]:
+            self.adv_pending.pop(key, None)
+        else:
+            self.adv_pending[key] = val
+        self.l_adv_msg.configure(text="", foreground="#b91c1c"); self.fill_adv()
+
+    def adv_save(self) -> None:
+        if not self.adv_pending:
+            return self.l_adv_msg.configure(text="No changes to save.", foreground="#475569")
+        try:
+            self.core.set_config(dict(self.adv_pending))
+        except ApiError as e:
+            return self.l_adv_msg.configure(text=str(e), foreground="#b91c1c")
+        n = len(self.adv_pending); self.adv_pending.clear()
+        self.l_adv_msg.configure(text=f"Saved {n} setting(s).", foreground="#15803d")
+        self.refresh_all(); self.fill_adv(); self._sync_basic()
+
+    def adv_discard(self) -> None:
+        self.adv_pending.clear(); self.fill_adv(); self.l_adv_msg.configure(text="")
+
+    def adv_reset(self) -> None:
+        key = self.adv_sel
+        if not key:
+            return
+        try:
+            self.core.reset_settings([key])
+        except ApiError as e:
+            return self.l_adv_msg.configure(text=str(e))
+        self.adv_pending.pop(key, None); self.refresh_all(); self.fill_adv(); self.adv_select(); self._sync_basic()
+
+    def _sync_basic(self) -> None:
+        if not self.set_vars:
+            return
+        s = self.core.state()["settings"]
+        for k, (var, kind) in self.set_vars.items():
+            var.set(bool(s[k]) if kind == "bool" else str(s[k]))
+
+    # ================================================================ jobs
+    def _build_jobs(self) -> None:
+        f = self.tab_jobs
+        row = ttk.Frame(f); row.pack(fill="x", pady=(0, 4))
+        ttk.Button(row, text="Cancel selected", command=self.jobs_cancel).pack(side="left", padx=2)
+        ttk.Button(row, text="Clear finished", command=lambda: (self.core.runner.clear_finished(), self.fill_jobs())).pack(side="left", padx=2)
+        ttk.Label(row, text="  Jobs run one at a time, in this order.", foreground="#475569").pack(side="left")
+        self.tv_jobs = ttk.Treeview(f, columns=("status", "title", "progress", "took", "error"), height=12, selectmode="browse")
+        for col, w, txt in (("#0", 50, "#"), ("status", 90, "Status"), ("title", 380, "Job"), ("progress", 80, "Progress"), ("took", 80, "Time"), ("error", 380, "Result")):
+            self.tv_jobs.heading(col, text=txt); self.tv_jobs.column(col, width=w)
+        for tag, col in (("done", "#15803d"), ("failed", "#b91c1c"), ("cancelled", "#6b7280"), ("running", "#1d4ed8"), ("queued", "#b45309")):
+            self.tv_jobs.tag_configure(tag, foreground=col)
+        self.tv_jobs.pack(fill="both", expand=True)
+
+    def fill_jobs(self) -> None:
+        sel = self.tv_jobs.selection()
+        self.tv_jobs.delete(*self.tv_jobs.get_children())
+        for j in sorted(self.core.runner.jobs.values(), key=lambda j: -j.id):
+            took = ""
+            if j.started:
+                took = f"{int((j.finished or time.time()) - j.started)}s"
+            self.tv_jobs.insert("", "end", iid=str(j.id), text=str(j.id), values=(j.status, j.title, f"{int(j.progress * 100)}%" if j.status in ("running", "done") else "",
+                                                                                  took, j.error or j.label if j.status != "done" else (j.log[-1] if j.log else "")), tags=(j.status,))
+        if sel and self.tv_jobs.exists(sel[0]):
+            self.tv_jobs.selection_set(sel[0])
+
+    def jobs_cancel(self) -> None:
+        sel = self.tv_jobs.selection()
+        if sel:
+            self.core.runner.cancel(int(sel[0])); self.fill_jobs()
 
     def _fill_settings(self, S) -> None:
         f, s, R = self.set_frame, S["settings"], S["registry"]

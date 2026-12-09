@@ -5,7 +5,7 @@ import json
 import re
 from pathlib import Path
 
-from . import camera as cam_mod, config, live, tools
+from . import camera as cam_mod, config, live, settings as settings_mod, tools
 from .db import DB
 from .errors import LCFError
 from .models import REGISTRY, ModelManager
@@ -14,26 +14,6 @@ from .gui.jobs import JobRunner, StdoutToJob
 
 ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 VERDICTS = ("good", "bad", "maybe", "clear")
-
-# Settings editable in the GUI: dotted path -> validator. Everything else stays in config.json.
-def _choice(*opts): return lambda v: v in opts
-def _int(lo, hi): return lambda v: isinstance(v, int) and not isinstance(v, bool) and lo <= v <= hi
-def _bool(v): return isinstance(v, bool)
-FIELDS = {
-    "whisper.model": _choice(*[k for k, s in REGISTRY.items() if s.kind == "whisper"]),
-    "whisper.language": lambda v: isinstance(v, str) and re.fullmatch(r"auto|[a-z]{2,3}", v) is not None,
-    "whisper.beam_size": _int(1, 5),
-    "llm.model": _choice(*[k for k, s in REGISTRY.items() if s.kind == "llm"]),
-    "highlights.final_count": _int(1, 20), "highlights.min_score": _int(0, 100), "highlights.min_payoff": _int(0, 10),
-    "highlights.min_hook": _int(0, 10), "highlights.min_standalone": _int(0, 10),
-    "highlights.max_evaluations": _int(1, 100), "highlights.min_s": _int(5, 120), "highlights.max_s": _int(10, 180),
-    "render.layout": _choice("auto", "blur_fit", "center_crop", "cam_top"),
-    "render.camera": _choice("auto", "off"), "render.cam_game": _choice("fit", "fill"),
-    "render.resolution": _choice(720, 1080),
-    "captions.preset": _choice("classic", "bold", "boxed", "karaoke"),
-    "qc.enabled": _bool, "metadata.add_shorts_tag": _bool,
-}
-
 
 class ApiError(Exception):
     def __init__(self, status: int, message: str, **extra): super().__init__(message); self.status, self.extra = status, extra
@@ -44,6 +24,7 @@ class App:
         self.paths, self.token = paths, token
         self.runner = JobRunner()
         self.server = None
+        self.model_updates: dict = {}
 
     def cfg(self) -> dict: return config.load(self.paths)
     def db(self) -> DB: return DB(self.paths.db_file, recover=False)
@@ -69,7 +50,10 @@ class App:
                 "render.camera", "render.cam_game", "captions.preset", "qc.enabled", "metadata.add_shorts_tag")
         settings = {k: _get(cfg, k) for k in keys}
         settings["render.resolution"] = 720 if int(cfg["render"]["width"]) == 720 else 1080
-        return {"root": str(self.paths.root), "tools": tools.status(self.paths, cfg), "models": mm.table(),
+        return {"root": str(self.paths.root), "paths": {"root": str(self.paths.root), "config": str(self.paths.config_file),
+                "logs": str(self.paths.logs), "exports": str(self.paths.exports), "models": str(self.paths.models),
+                "database": str(self.paths.db_file)}, "model_updates": dict(self.model_updates),
+                "tools": tools.status(self.paths, cfg), "models": mm.table(),
                 "videos": videos, "jobs": self.runner.snapshot(), "settings": settings,
                 "registry": {k: {"kind": s.kind, "license": s.license, "note": s.note, "approx_mb": s.approx_mb}
                              for k, s in REGISTRY.items()}}
@@ -184,7 +168,7 @@ class App:
         if not body.get("models_ok"):
             self._need_models(cfg, [cfg["llm"]["model"]])      # metadata (and QC) always use the local LLM
         opts = {"layout": body.get("layout") or None, "preset": body.get("preset") or None,
-                "width": body.get("res") or None, "skip_qc": bool(body.get("no_qc"))}
+                "width": body.get("res") or None, "skip_qc": bool(body.get("no_qc")), "force": bool(body.get("force"))}
         if opts["layout"] not in (None, "auto", "blur_fit", "center_crop", "cam_top") or opts["preset"] not in (None, "classic", "bold", "boxed", "karaoke") \
                 or opts["width"] not in (None, 720, 1080):
             raise ApiError(400, "Invalid layout / preset / resolution.")
@@ -282,6 +266,81 @@ class App:
             cam_mod.install_opencv(self.paths, say=job.say)
         return self.runner.submit("opencv", "Install camera detection (OpenCV)", work).to_dict()
 
+    def run_step(self, vid: str, body: dict) -> dict:
+        """Run one step (or both analysis steps) with optional per-run overrides: model, language, count, force."""
+        self._known(vid)
+        step = body.get("step")
+        if step not in ("prepare", "transcribe", "highlights", "analyse"):
+            raise ApiError(400, "Unknown step.")
+        force = bool(body.get("force"))
+        cfg = self.cfg()
+        wmodel = body.get("whisper_model") or None
+        lmodel = body.get("llm_model") or None
+        for key, kind in ((wmodel, "whisper"), (lmodel, "llm")):
+            if key and (key not in REGISTRY or REGISTRY[key].kind != kind):
+                raise ApiError(400, f"Unknown {kind} model: {key}")
+        lang = body.get("language") or None
+        if lang:
+            try:
+                settings_mod.validate_value("whisper.language", lang)
+            except ValueError as e:
+                raise ApiError(400, f"Invalid language: {e}")
+        count = body.get("count")
+        if count not in (None, "") and (not isinstance(count, int) or isinstance(count, bool) or not 1 <= count <= 20):
+            raise ApiError(400, "Number of clips must be between 1 and 20.")
+        count = count or None
+        need = []
+        if step in ("transcribe", "analyse"): need.append(wmodel or cfg["whisper"]["model"])
+        if step in ("highlights", "analyse"): need.append(lmodel or cfg["llm"]["model"])
+        if need and not body.get("models_ok"):
+            self._need_models(cfg, need)
+
+        def work(job):
+            _, db, pl = self._pipeline(job)
+            try:
+                job.video_id = vid
+                names = {"prepare": ["Prepare"], "transcribe": ["Transcribe"], "highlights": ["Find clips"], "analyse": ["Transcribe", "Find clips"]}[step]
+                i = 0
+                if step == "prepare":
+                    job.stage(names[0], 0, 1); pl.reprocess(vid, force=force)
+                    return
+                if step in ("transcribe", "analyse"):
+                    job.stage(names[i], i, len(names)); i += 1
+                    pl.transcribe(vid, model_key=wmodel, language=lang, force=force, say=job.say)
+                if step in ("highlights", "analyse"):
+                    job.stage(names[i], i, len(names))
+                    pl.highlights(vid, model_key=lmodel, count=count, force=force, say=job.say)
+            finally:
+                db.close()
+        title = {"prepare": "Prepare", "transcribe": "Transcribe", "highlights": "Find clips in", "analyse": "Analyse"}[step]
+        return self.runner.submit(step, f"{title} {vid}", work).to_dict()
+
+    def remove_video(self, vid: str, delete_files: bool = False) -> dict:
+        self._known(vid)
+        if self.runner.busy():
+            raise ApiError(409, "Wait for running jobs to finish first.")
+        db = self.db()
+        try:
+            db.remove_video(vid)
+        finally:
+            db.close()
+        removed = []
+        if delete_files:
+            import shutil
+            for d in (self.paths.video_download_dir(vid), self.paths.video_work_dir(vid), self.paths.exports / vid):
+                if d.is_dir():
+                    shutil.rmtree(d, ignore_errors=True); removed.append(d.name)
+            for f in (self.paths.cache / "previews").glob(f"{vid}_*"):
+                f.unlink(missing_ok=True)
+        return {"ok": True, "deleted_folders": removed}
+
+    def check_model_updates(self) -> dict:
+        def work(job):
+            job.stage("Checking Hugging Face", 0, 1)
+            self.model_updates = ModelManager(self.paths, self.cfg()).check_updates()
+            job.say("; ".join(f"{k}: {v}" for k, v in self.model_updates.items()) or "No models installed.")
+        return self.runner.submit("model_check", "Check models for updates", work).to_dict()
+
     def install_tools(self) -> dict:
         def work(job):
             cfg = self.cfg()
@@ -331,26 +390,35 @@ class App:
         return {"ok": True}
 
     def set_config(self, body: dict) -> dict:
-        if not isinstance(body, dict) or not body:
-            raise ApiError(400, "Nothing to save.")
-        for k, v in body.items():
-            if k not in FIELDS or not FIELDS[k](v):
-                raise ApiError(400, f"Invalid setting: {k}")
-        cur = self.cfg()
-        lo = body.get("highlights.min_s", cur["highlights"]["min_s"]); hi = body.get("highlights.max_s", cur["highlights"]["max_s"])
-        if lo >= hi:
-            raise ApiError(400, "Minimum clip length must be smaller than the maximum.")
-        raw = json.loads(self.paths.config_file.read_text("utf-8")) if self.paths.config_file.exists() else {}
-        for k, v in body.items():
-            if k == "render.resolution":
-                raw.setdefault("render", {}).update(width=int(v), height=1280 if int(v) == 720 else 1920)
-                continue
-            sec, key = k.split(".")
-            raw.setdefault(sec, {})[key] = v
-        tmp = self.paths.config_file.with_suffix(".tmp")
-        tmp.write_text(json.dumps(raw, indent=2) + "\n", encoding="utf-8"); tmp.replace(self.paths.config_file)
-        config.load(self.paths)          # re-validate
-        return {"ok": True}
+        try:
+            keys = settings_mod.save(self.paths, body)
+        except ValueError as e:
+            raise ApiError(400, str(e))
+        except LCFError as e:
+            raise ApiError(400, str(e))
+        if "logging.level" in keys:
+            self._apply_logging()
+        return {"ok": True, "saved": keys}
+
+    def settings_all(self) -> list[dict]:
+        return settings_mod.describe_all(self.cfg())
+
+    def reset_settings(self, keys: list) -> dict:
+        try:
+            done = settings_mod.reset(self.paths, [str(k) for k in keys])
+        except (ValueError, LCFError) as e:
+            raise ApiError(400, str(e))
+        if "logging.level" in done:
+            self._apply_logging()
+        return {"ok": True, "reset": done}
+
+    def _apply_logging(self) -> None:
+        from . import log as logsetup
+        lvl = self.cfg()["logging"]["level"]
+        logsetup.setup(self.paths, lvl, debug=(lvl == "DEBUG"))
+
+    def set_debug(self, on: bool) -> dict:
+        return self.set_config({"logging.level": "DEBUG" if on else "INFO"})
 
     def _known(self, vid: str) -> None:
         if not ID_RE.match(vid):

@@ -12,9 +12,24 @@ launch.bat            :: opens the desktop window (same as: launch.bat gui)
 launch.bat gui --web  :: the older browser-based version
 ```
 
-A native window (Tkinter, part of the standard Python installer; light on memory, no browser involved). Everything can be
-done in it: add a URL or choose a file, analyse, review candidates, produce clips, approve / reject, manage models and
-tools, change settings. Jobs run one at a time and can be cancelled.
+A native window (Tkinter, part of the standard Python installer; light on memory, no browser involved). **Everything the
+program can do is available in it**:
+
+| Where | What |
+|---|---|
+| Top bar | add a URL or choose a file, analyse after adding |
+| Left panel | Analyse, Force full re-analysis, **Run a single step…** (prepare / transcribe / find clips / both, with per-run model, language and clip-count overrides and *redo*), **Remove video…** (keeps your ratings; optionally deletes files), **Detect camera**, **Adjust camera…** |
+| Live | real-time output (see below) |
+| Candidates | rate, select, **Produce selected…** (layout, caption style, size, skip quality review, *redo everything*), preview |
+| Clips | play, open folder, copy description, approve / reject |
+| Transcript | the transcript with timestamps |
+| Models & tools | install tools and OpenCV, download / delete models, **Check for updates**, open the app folder, config.json, logs, clips, models |
+| Settings | the everyday options |
+| **Advanced** | **every** setting of config.json (84 of them) with a description, allowed range, current and default value; search, "only changed", reset to default; changes are validated before they are saved |
+| Jobs | the queue: progress, results, cancel queued or running jobs, clear finished |
+| Log | the log file, with a Debug logging switch |
+
+Jobs run one at a time and can be cancelled.
 
 The **Live** tab shows what is happening *as it happens*:
 

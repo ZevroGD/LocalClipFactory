@@ -145,6 +145,79 @@ class Window(unittest.TestCase):
         ui.core.camera_set("vid1", {"off": True}); ui.load_video("vid1")
         self.assertIn("none", ui.l_cam.cget("text"))
 
+    # ---- advanced settings, jobs, dialogs, folders
+    def test_advanced_tab_edits_every_setting(self):
+        from localclipfactory import settings
+        ui = self.ui; ui.refresh_all(); ui.nb.select(ui.tab_adv); ui.root.update(); ui.fill_adv()
+        leaves = [i for i in ui.tv_adv.get_children() for i in ui.tv_adv.get_children(i)]
+        self.assertEqual(len(leaves), len(settings.DEFAULT_LEAVES) - 1)                       # every editable setting is listed
+        ui.v_filter.set("crf"); ui.root.update()
+        shown = [k for sec in ui.tv_adv.get_children() for k in ui.tv_adv.get_children(sec)]
+        self.assertTrue(shown and all("crf" in k.lower() or "crf" in settings.HELP[k].lower() for k in shown)); self.assertLess(len(shown), 8)
+        ui.v_filter.set("")
+        ui.tv_adv.selection_set("render.crf"); ui.adv_select()
+        self.assertIn("0 to 51", ui.l_adv_help.cget("text"))
+        ui.adv_var.set("abc"); ui.adv_apply(); self.assertIn("whole number", ui.l_adv_msg.cget("text"))
+        ui.adv_var.set("99"); ui.adv_apply(); self.assertIn("between 0 and 51", ui.l_adv_msg.cget("text"))
+        ui.adv_var.set("18"); ui.adv_apply(); self.assertEqual(ui.adv_pending, {"render.crf": 18}); self.assertIn("pending", ui.tv_adv.item("render.crf", "tags"))
+        ui.adv_save(); self.assertEqual(config.load(self.paths)["render"]["crf"], 18); self.assertEqual(ui.adv_pending, {})
+        self.assertIn("Saved 1", ui.l_adv_msg.cget("text")); self.assertIn("changed", ui.tv_adv.item("render.crf", "tags"))
+        ui.v_only_changed.set(True); ui.fill_adv()
+        self.assertEqual([k for sec in ui.tv_adv.get_children() for k in ui.tv_adv.get_children(sec)], ["render.crf"])
+        ui.tv_adv.selection_set("render.crf"); ui.adv_select(); ui.adv_reset()
+        self.assertEqual(config.load(self.paths)["render"]["crf"], 20)
+        ui.v_only_changed.set(False); ui.fill_adv()
+        ui.tv_adv.selection_set("render.cam_hide"); ui.adv_select(); ui.adv_var.set(False); ui.adv_apply(); ui.adv_save()
+        self.assertFalse(config.load(self.paths)["render"]["cam_hide"])
+        ui.tv_adv.selection_set("captions.size"); ui.adv_select(); ui.adv_var.set("64"); ui.adv_apply(); ui.adv_save()
+        ui.adv_var.set(""); ui.adv_apply(); ui.adv_save(); self.assertIsNone(config.load(self.paths)["captions"]["size"])
+        ui.tv_adv.selection_set("render.layout"); ui.adv_select(); ui.adv_var.set("cam_top"); ui.adv_apply(); ui.adv_discard()
+        self.assertEqual(ui.adv_pending, {})
+
+    def test_basic_settings_follow_advanced_changes(self):
+        ui = self.ui; ui.refresh_all()
+        ui.tv_adv.selection_set("highlights.min_score") if ui.tv_adv.exists("highlights.min_score") else (ui.fill_adv(), ui.tv_adv.selection_set("highlights.min_score"))
+        ui.adv_select(); ui.adv_var.set("77"); ui.adv_apply(); ui.adv_save()
+        self.assertEqual(ui.set_vars["highlights.min_score"][0].get(), "77")
+
+    def test_jobs_tab_lists_cancels_and_clears(self):
+        import threading
+        ui = self.ui; gate = threading.Event()
+        j1 = ui.core.runner.submit("t", "first job", lambda j: gate.wait(5)); j2 = ui.core.runner.submit("t", "second job", lambda j: None)
+        time.sleep(0.3); ui.fill_jobs()
+        self.assertEqual(ui.tv_jobs.item(str(j1.id), "values")[0], "running"); self.assertEqual(ui.tv_jobs.item(str(j2.id), "values")[0], "queued")
+        ui.tv_jobs.selection_set(str(j2.id)); ui.jobs_cancel(); self.assertEqual(ui.tv_jobs.item(str(j2.id), "values")[0], "cancelled")
+        gate.set(); end = time.time() + 5
+        while j1.status != "done" and time.time() < end: time.sleep(0.05)
+        ui.fill_jobs(); self.assertEqual(ui.tv_jobs.item(str(j1.id), "values")[0], "done")
+        ui.core.runner.clear_finished(); ui.fill_jobs(); self.assertEqual(ui.tv_jobs.get_children(), ())
+
+    def test_dialogs_open_and_close_without_errors(self):
+        ui = self.ui; ui.refresh_all(); ui.tv_videos.selection_set("vid1"); ui.on_select_video(); ui.tv_cand.selection_set("cabc1")
+        for fn in (ui.step_dialog, ui.remove_video, ui.produce_dialog):
+            before = set(ui.root.winfo_children()); fn(); ui.root.update()
+            new = [w for w in ui.root.winfo_children() if w not in before and w.winfo_class() == "Toplevel"]
+            self.assertEqual(len(new), 1, fn.__name__)
+            new[0].destroy()
+
+    def test_models_tab_shows_update_check_results_and_status(self):
+        ui = self.ui; ui.core.model_updates = {"base": "update available"}; ui.refresh_all()
+        self.assertEqual(ui.tv_models.set("base", "update"), "update available")
+        self.assertIn(str(self.paths.root), ui.l_status.cget("text")); self.assertIn("Videos:", ui.l_status.cget("text"))
+
+    def test_folder_buttons_open_the_right_things(self):
+        from unittest import mock
+        ui = self.ui; ui.refresh_all()
+        with mock.patch("localclipfactory.ui.app.open_path") as op:
+            ui.open_known("config"); ui.open_known("logs")
+        self.assertEqual([str(c.args[0]) for c in op.call_args_list], [str(self.paths.config_file), str(self.paths.logs)])
+
+    def test_debug_checkbox_switches_logging(self):
+        ui = self.ui
+        ui.v_debug.set(True); ui.nb.select(ui.tab_log); ui.root.update()
+        ui.core.set_debug(ui.v_debug.get()); self.assertEqual(config.load(self.paths)["logging"]["level"], "DEBUG")
+        ui.core.set_debug(False)
+
     def test_models_tab_lists_models_and_tools(self):
         ui = self.ui; ui.refresh_all()
         self.assertIn("qwen2.5-1.5b", ui.tv_models.get_children()); self.assertTrue(ui.tv_tools.get_children())

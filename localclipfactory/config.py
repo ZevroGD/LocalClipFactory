@@ -100,6 +100,18 @@ def _merge(base: dict, over: dict) -> dict:
     return out
 
 
+def validate(cfg: dict) -> None:
+    """Cross-field sanity checks on a merged configuration."""
+    pre = cfg["preprocess"]
+    if pre["proxy_height"] < 120 or pre["proxy_fps"] <= 0:
+        raise ConfigError("preprocess.proxy_height must be >= 120 and proxy_fps > 0")
+    if cfg["highlights"]["min_s"] >= cfg["highlights"]["max_s"]:
+        raise ConfigError("highlights.min_s must be smaller than highlights.max_s")
+    r = cfg["render"]
+    if r["width"] % 2 or r["height"] % 2 or r["width"] < 240 or r["height"] < 240:
+        raise ConfigError("render.width and render.height must be even numbers of at least 240")
+
+
 def load(paths: Paths) -> dict:
     """Load config.json merged over defaults; write the file on first run."""
     if not paths.config_file.exists():
@@ -110,7 +122,5 @@ def load(paths: Paths) -> dict:
     except json.JSONDecodeError as e:
         raise ConfigError(f"config.json is not valid JSON: {e}") from e
     cfg = _merge(DEFAULTS, user)
-    pre = cfg["preprocess"]
-    if pre["proxy_height"] < 120 or pre["proxy_fps"] <= 0:
-        raise ConfigError("preprocess.proxy_height must be >= 120 and proxy_fps > 0")
+    validate(cfg)
     return cfg

@@ -44,6 +44,27 @@ class Pipeline:
         self._run(vid, acquire, force)
         return vid
 
+    def reprocess(self, vid: str, force: bool = False) -> str:
+        """Run the preparation stages again for a known video (download / copy, probe, audio, proxy)."""
+        row = self.db.get_video(vid)
+        if not row:
+            raise LCFError(f"Unknown video {vid}.")
+        source = row["source"]
+        if vid.startswith("local-"):
+            orig = Path(source)
+            existing = self._find_source(vid)
+            if not orig.is_file() and existing:
+                acquire = lambda: existing                      # the original file moved: use our copy
+            elif orig.is_file():
+                acquire = lambda: self._copy_local(vid, orig)
+            else:
+                raise LCFError("The original file and our copy are both gone; add the video again.")
+        else:
+            acquire = lambda: downloader.download(self.paths, self.cfg, source, self.paths.video_download_dir(vid),
+                                                  lambda f: self.progress("download", f))
+        self._run(vid, acquire, force)
+        return vid
+
     # ---- stages --------------------------------------------------------
     def _run(self, vid: str, acquire, force: bool) -> None:
         work = self.paths.video_work_dir(vid)
@@ -225,7 +246,7 @@ class Pipeline:
 
     # ---- Milestone 4: clip production ----------------------------------
     def produce(self, vid: str, clip_ids=None, count=None, layout=None, preset=None, width=None,
-                skip_qc=False, force=False, say=print, confirm=None) -> list[dict]:
+                skip_qc=False, force=False, say=print, confirm=None) -> list[dict]:  # noqa: D401
         """Render selected candidates to vertical captioned MP4s, then generate metadata and run QC.
         Phase 1 (FFmpeg only) renders every clip; phase 2 loads the LLM once for metadata + QC of all clips, so a
         heavy AI model and heavy FFmpeg work never run at the same time. Each stage is skipped if its inputs are

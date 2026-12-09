@@ -82,6 +82,13 @@ class JobRunner:
             jobs = sorted(self.jobs.values(), key=lambda j: -j.id)[:limit]
         return [j.to_dict() for j in jobs]
 
+    def clear_finished(self) -> int:
+        with self.lock:
+            done = [i for i, j in self.jobs.items() if j.status in ("done", "failed", "cancelled")]
+            for i in done:
+                del self.jobs[i]
+        return len(done)
+
     def busy(self) -> bool:
         return any(j.status in ("queued", "running") for j in list(self.jobs.values()))
 
